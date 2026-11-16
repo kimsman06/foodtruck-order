@@ -9,6 +9,8 @@ from aws_cdk import (
     Stack,
     Tags,
     aws_apigateway as apigw,
+    aws_cloudfront as cloudfront,
+    aws_cloudfront_origins as origins,
     aws_dynamodb as ddb,
     aws_events as events,
     aws_events_targets as targets,
@@ -20,6 +22,7 @@ from aws_cdk import (
     aws_sqs as sqs,
     aws_stepfunctions as sfn,
     aws_stepfunctions_tasks as tasks,
+    custom_resources as cr,
 )
 from constructs import Construct
 
@@ -217,6 +220,8 @@ class OrderSagaStack(Stack):
             cloud_watch_role=False,
             deploy_options=apigw.StageOptions(stage_name="v1", throttling_rate_limit=50, throttling_burst_limit=100,
                                               tracing_enabled=True),
+            # 모든 메서드가 API 키를 요구한다. 키는 CloudFront만 알고 있으므로 API 주소로 직접 부르면 403이 난다
+            default_method_options=apigw.MethodOptions(api_key_required=True),
             default_cors_preflight_options=apigw.CorsOptions(allow_origins=apigw.Cors.ALL_ORIGINS,
                                                              allow_headers=["Content-Type", "Idempotency-Key"]),
         )
@@ -230,7 +235,61 @@ class OrderSagaStack(Stack):
         menu_res.add_method("GET", apigw.LambdaIntegration(inventory_fn))
         menu_res.add_method("PUT", apigw.LambdaIntegration(inventory_fn))
 
-        CfnOutput(self, "ApiUrl", value=api.url)
+        # ── API 직접 호출 차단: CloudFront만 API 키를 붙여 원본을 부른다 ─────────
+        # 키 값은 API Gateway가 만들고(템플릿·코드에 값이 없다), 배포 중 커스텀 리소스가 읽어 CloudFront 원본 헤더에 넣는다.
+        # Secrets Manager(비밀당 월 0.4달러) 대신 무료인 이 방식을 쓴다
+        api_key = apigw.ApiKey(self, "CloudFrontOriginKey", description="CloudFront 원본 요청 전용 키")
+        usage_plan = api.add_usage_plan("CloudFrontUsagePlan", throttle=apigw.ThrottleSettings(rate_limit=50, burst_limit=100),
+                                        api_stages=[apigw.UsagePlanPerApiStage(api=api, stage=api.deployment_stage)])
+        usage_plan.add_api_key(api_key)
+        key_value = cr.AwsCustomResource(
+            self, "ReadOriginKeyValue",
+            on_update=cr.AwsSdkCall(
+                service="APIGateway", action="getApiKey",
+                parameters={"apiKey": api_key.key_id, "includeValue": True},
+                physical_resource_id=cr.PhysicalResourceId.of(api_key.key_id),
+                output_paths=["value"],
+                # 응답(키 값)이 커스텀 리소스 로그에 남지 않게 한다
+                logging=cr.Logging.with_data_hidden(),
+            ),
+            policy=cr.AwsCustomResourcePolicy.from_statements([
+                iam.PolicyStatement(actions=["apigateway:GET"], resources=[api_key.key_arn]),
+            ]),
+            install_latest_aws_sdk=False,
+        ).get_response_field("value")
+
+        api_origin = origins.RestApiOrigin(api, custom_headers={"x-api-key": key_value})
+        # 메뉴 조회는 짧게 캐시한다. 쿼리 문자열 v를 캐시 키에 넣어, 검증 스크립트는 v를 바꿔 원본 재고를 읽는다
+        menu_cache = cloudfront.CachePolicy(
+            self, "MenuCachePolicy",
+            default_ttl=Duration.seconds(5), min_ttl=Duration.seconds(0), max_ttl=Duration.seconds(10),
+            query_string_behavior=cloudfront.CacheQueryStringBehavior.allow_list("v"),
+        )
+        distribution = cloudfront.Distribution(
+            self, "OrderCdn",
+            comment="foodtruck-order API",
+            price_class=cloudfront.PriceClass.PRICE_CLASS_200,  # 한국 엣지를 포함하는 가장 싼 등급
+            default_behavior=cloudfront.BehaviorOptions(
+                origin=api_origin,
+                viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+                allowed_methods=cloudfront.AllowedMethods.ALLOW_ALL,
+                cache_policy=cloudfront.CachePolicy.CACHING_DISABLED,
+                origin_request_policy=cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+            ),
+            additional_behaviors={
+                "/trucks/*": cloudfront.BehaviorOptions(
+                    origin=api_origin,
+                    viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.HTTPS_ONLY,
+                    allowed_methods=cloudfront.AllowedMethods.ALLOW_ALL,  # 메뉴 설정(PUT)도 이 경로로 간다
+                    cached_methods=cloudfront.CachedMethods.CACHE_GET_HEAD,
+                    cache_policy=menu_cache,
+                    origin_request_policy=cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+                ),
+            },
+        )
+
+        CfnOutput(self, "CloudFrontUrl", value=f"https://{distribution.distribution_domain_name}")
+        CfnOutput(self, "ApiUrl", value=api.url, description="직접 호출 차단(403) 확인용. 클라이언트는 CloudFrontUrl을 쓴다")
         CfnOutput(self, "StateMachineArn", value=state_machine.state_machine_arn)
         CfnOutput(self, "ManualRefundQueueUrl", value=manual_refund_queue.queue_url)
         CfnOutput(self, "NotifyFailureQueueUrl", value=notify_failures.queue_url)
