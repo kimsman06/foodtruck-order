@@ -1,0 +1,11 @@
+{
+  "app": ".venv/bin/python app.py",
+  "profile": "cloud-class",
+  "watch": {
+    "include": ["**"],
+    "exclude": ["README.md", "cdk*.json", "requirements*.txt", "**/__pycache__", ".venv", "node_modules"]
+  },
+  "context": {
+    "paymentTimeoutSeconds": 60
+  }
+}
