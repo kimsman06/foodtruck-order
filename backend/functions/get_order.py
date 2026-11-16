@@ -1,7 +1,7 @@
 """GET /orders/{orderId}: 주문 상태와 함께 검증에 필요한 예약·결제·알림 기록을 돌려준다."""
 from boto3.dynamodb.conditions import Key
 
-from common import INVENTORY, NOTIFICATIONS, ORDERS, PAYMENTS, order_key, reservation_key, response
+from common import INVENTORY, NOTIFICATIONS, ORDERS, PAYMENTS, mask_phone, order_key, reservation_key, response
 
 
 def handler(event, _ctx):
@@ -10,6 +10,8 @@ def handler(event, _ctx):
     if not order:
         return response(404, {"message": "주문이 없다"})
     order.pop("taskToken", None)
+    if order.get("phone"):
+        order["phone"] = mask_phone(order["phone"])
     reservation = INVENTORY.get_item(Key=reservation_key(order["truckId"], order_id), ConsistentRead=True).get("Item")
     payment = PAYMENTS.get_item(Key={"pk": f"PAY#{order_id}"}, ConsistentRead=True).get("Item")
     notes = NOTIFICATIONS.query(KeyConditionExpression=Key("pk").eq(order_id), ConsistentRead=True)["Items"]

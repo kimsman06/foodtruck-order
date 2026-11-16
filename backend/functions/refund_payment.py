@@ -1,13 +1,10 @@
-"""보상 단계: 승인된 결제가 있을 때만 취소(환불)한다. 승인 기록이 없으면 할 일이 없다."""
+"""보상 단계: 승인된 결제가 있을 때만 PG에 취소(환불)를 요청한다. 승인 기록이 없으면 할 일이 없다."""
 import time
 
 from botocore.exceptions import ClientError
 
+import pg
 from common import PAYMENTS, flag, is_conditional_failure
-
-
-class RefundFailed(Exception):
-    pass
 
 
 def handler(event, _ctx):
@@ -15,8 +12,9 @@ def handler(event, _ctx):
     payment = PAYMENTS.get_item(Key={"pk": f"PAY#{order_id}"}, ConsistentRead=True).get("Item")
     if not payment or payment.get("status") != "APPROVED":
         return {**event, "refund": "NOTHING_TO_REFUND"}
-    if flag(event, "refund") == "fail":
-        raise RefundFailed(f"PG 환불 실패: {order_id}")
+
+    reason = (event.get("error") or {}).get("Error", "OrderCancelled")
+    pg.cancel(payment.get("paymentKey", ""), int(payment.get("amount", 0)), reason, simulate=flag(event, "refund"))
 
     try:
         PAYMENTS.update_item(

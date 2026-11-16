@@ -2,6 +2,8 @@
 import decimal
 import json
 import os
+import re
+import time
 
 import boto3
 
@@ -13,6 +15,9 @@ INVENTORY = dynamodb.Table(os.environ.get("INVENTORY_TABLE", "inventory"))
 PAYMENTS = dynamodb.Table(os.environ.get("PAYMENTS_TABLE", "payments"))
 IDEMPOTENCY = dynamodb.Table(os.environ.get("IDEMPOTENCY_TABLE", "idempotency"))
 NOTIFICATIONS = dynamodb.Table(os.environ.get("NOTIFICATIONS_TABLE", "notifications"))
+
+# 주문·결제·알림 기록은 이 기간이 지나면 DynamoDB TTL로 지워진다
+RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
 
 
 class _Encoder(json.JSONEncoder):
@@ -53,3 +58,20 @@ def flag(event, name):
 
 def is_conditional_failure(err):
     return err.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException"
+
+
+def expires_at(now=None):
+    return int(now or time.time()) + RETENTION_DAYS * 86400
+
+
+def normalize_phone(raw):
+    """하이픈·공백을 뺀 국내 전화번호(0으로 시작하는 9~11자리)를 돌려준다. 형식이 틀리면 None."""
+    digits = re.sub(r"[\s-]", "", str(raw))
+    return digits if re.fullmatch(r"0\d{8,10}", digits) else None
+
+
+def mask_phone(phone):
+    # 로그와 응답에는 앞 3자리와 끝 4자리만 남긴다
+    if not phone:
+        return None
+    return phone[:3] + "*" * (len(phone) - 7) + phone[-4:]

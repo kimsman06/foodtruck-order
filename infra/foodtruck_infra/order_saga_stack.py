@@ -42,11 +42,13 @@ class OrderSagaStack(Stack):
                 **extra,
             )
 
-        orders = table("Orders", dynamo_stream=ddb.StreamViewType.NEW_AND_OLD_IMAGES)
+        # 주문·결제·알림은 expiresAt(기본 30일)이 지나면 TTL로 지운다. TTL 삭제는 Streams에 REMOVE로 오지만
+        # 파이프 필터가 NewImage.status가 있는 변경만 통과시키므로 알림이 생기지 않는다
+        orders = table("Orders", dynamo_stream=ddb.StreamViewType.NEW_AND_OLD_IMAGES, time_to_live_attribute="expiresAt")
         inventory = table("Inventory", sort_key=True)
-        payments = table("Payments")
+        payments = table("Payments", time_to_live_attribute="expiresAt")
         idempotency = table("Idempotency", time_to_live_attribute="ttl")
-        notifications = table("Notifications", sort_key=True)
+        notifications = table("Notifications", sort_key=True, time_to_live_attribute="expiresAt")
 
         env = {
             "ORDERS_TABLE": orders.table_name,
@@ -54,6 +56,7 @@ class OrderSagaStack(Stack):
             "PAYMENTS_TABLE": payments.table_name,
             "IDEMPOTENCY_TABLE": idempotency.table_name,
             "NOTIFICATIONS_TABLE": notifications.table_name,
+            "RETENTION_DAYS": "30",
         }
         code = _lambda.Code.from_asset(FUNCTIONS_DIR, exclude=["__pycache__", "*.pyc"])
 
@@ -198,6 +201,7 @@ class OrderSagaStack(Stack):
         get_fn = fn("GetOrderFn", "get_order")
         inventory_fn = fn("InventoryAdminFn", "inventory_admin")
         orders.grant_read_write_data(create_fn)
+        inventory.grant_read_data(create_fn)
         idempotency.grant_read_write_data(create_fn)
         state_machine.grant_start_execution(create_fn)
         orders.grant_read_data(callback_fn)
