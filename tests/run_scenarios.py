@@ -135,7 +135,8 @@ def t1():
         "재고 5 → 3": stock("tteokbokki") == 3,
         "서버가 계산한 금액 9000원(4500 × 2)": info["order"].get("totalAmount") == 9000,
         "결제 승인 1건, 금액 9000원": (info["payment"] or {}).get("status") == "APPROVED" and info["payment"].get("amount") == 9000,
-        "조회 응답의 전화번호는 마스킹됨": info["order"].get("phone") == "010****5678",
+        "조회 응답의 전화번호는 마스킹됨": (info.get("contact") or {}).get("phone") == "010****5678",
+        "주문 항목(이벤트로 나가는 NewImage)에 phone 없음": "phone" not in info["order"],
         "상태마다 알림 정확히 1번(CONFIRMED·COOKING·READY·COMPLETED)": all(n.get(s) == 1 for s in ("CONFIRMED", "COOKING", "READY", "COMPLETED")),
         "중복 알림 없음": all(x["duplicatesIgnored"] == 0 for x in info["notifications"]),
     }, {"orderId": oid, "notifications": info["notifications"]})

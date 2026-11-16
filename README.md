@@ -32,8 +32,10 @@ WebSocket API, Firehose·Athena는 이 스택에 없다. 알림은 WebSocket 전
   PG 호출은 `backend/functions/pg.py`의 `approve`·`cancel`에 모았다. 토스페이먼츠 테스트 키로 바꿀 때 이 파일만 고친다.
 - **멱등 키**: 키를 CLAIMED로 선점한 뒤 주문 저장 → Saga 시작 → STARTED 순서로 진행한다. 중간에 실패해도 같은 키로
   다시 요청하면 이어서 처리하고, 응답은 주문이 저장된 뒤에만 나간다. 같은 키로 다른 내용을 보내면 422.
-- **개인정보**: 주문의 `phone`(선택)은 로그에 마스킹된 값만 남기고, 조회 응답에서도 마스킹한다. Saga 입력에는 넣지 않는다.
-- **보존 기간**: Orders·Payments·Notifications는 `expiresAt`(기본 30일) TTL로 지워진다. 멱등 키는 24시간.
+- **개인정보**: 주문의 `phone`(선택)은 스트림이 없는 `Contacts` 테이블에만 저장한다. 주문 테이블에 두면 Streams → 이벤트 버스
+  (→ 통계 S3)로 전화번호가 흘러가기 때문이다. 쓰기는 create_order, 읽기는 get_order만 할 수 있고, 로그와 조회 응답에는
+  마스킹된 값만 나간다. Saga 입력에도 넣지 않는다.
+- **보존 기간**: Orders·Payments·Notifications·Contacts는 `expiresAt`(기본 30일) TTL로 지워진다. 멱등 키는 24시간.
 
 ## 배포와 검증
 

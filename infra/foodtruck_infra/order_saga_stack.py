@@ -52,6 +52,8 @@ class OrderSagaStack(Stack):
         payments = table("Payments", time_to_live_attribute="expiresAt")
         idempotency = table("Idempotency", time_to_live_attribute="ttl")
         notifications = table("Notifications", sort_key=True, time_to_live_attribute="expiresAt")
+        # 전화번호 전용. 스트림을 켜지 않아 이벤트 버스로 개인정보가 나가지 않는다
+        contacts = table("Contacts", time_to_live_attribute="expiresAt")
 
         env = {
             "ORDERS_TABLE": orders.table_name,
@@ -59,6 +61,7 @@ class OrderSagaStack(Stack):
             "PAYMENTS_TABLE": payments.table_name,
             "IDEMPOTENCY_TABLE": idempotency.table_name,
             "NOTIFICATIONS_TABLE": notifications.table_name,
+            "CONTACTS_TABLE": contacts.table_name,
             "RETENTION_DAYS": "30",
         }
         code = _lambda.Code.from_asset(FUNCTIONS_DIR, exclude=["__pycache__", "*.pyc"])
@@ -206,12 +209,14 @@ class OrderSagaStack(Stack):
         orders.grant_read_write_data(create_fn)
         inventory.grant_read_data(create_fn)
         idempotency.grant_read_write_data(create_fn)
+        contacts.grant_write_data(create_fn)
         state_machine.grant_start_execution(create_fn)
         orders.grant_read_data(callback_fn)
         state_machine.grant_task_response(callback_fn)
         orders.grant_read_write_data(status_fn)
         for t in (orders, inventory, payments, notifications):
             t.grant_read_data(get_fn)
+        contacts.grant_read_data(get_fn)
         inventory.grant_read_write_data(inventory_fn)
 
         api = apigw.RestApi(

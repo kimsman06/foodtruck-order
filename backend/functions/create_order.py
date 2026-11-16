@@ -16,7 +16,7 @@ import uuid
 import boto3
 from botocore.exceptions import ClientError
 
-from common import (IDEMPOTENCY, INVENTORY, ORDERS, dumps, expires_at, is_conditional_failure, mask_phone,
+from common import (CONTACTS, IDEMPOTENCY, INVENTORY, ORDERS, dumps, expires_at, is_conditional_failure, mask_phone,
                     menu_key, normalize_phone, order_key, response)
 
 sfn = boto3.client("stepfunctions")
@@ -152,12 +152,13 @@ def handler(event, _ctx):
         "expiresAt": expires_at(now),
     }
     if req["phone"]:
-        order["phone"] = req["phone"]
+        # 주문보다 먼저 쓴다. 주문이 보이면 연락처도 보인다. 덮어써도 같은 값이라 재시도에 안전하다
+        CONTACTS.put_item(Item={**order_key(order_id), "phone": req["phone"], "expiresAt": order["expiresAt"]})
     order = _save_and_start(order)
     IDEMPOTENCY.update_item(Key=idem_key, UpdateExpression="SET #s = :s", ExpressionAttributeNames={"#s": "state"},
                             ExpressionAttributeValues={":s": "STARTED"})
 
     print(dumps({"msg": "order accepted", "orderId": order_id, "totalAmount": total,
-                 "phone": mask_phone(order.get("phone")), "duplicate": duplicate}))
+                 "phone": mask_phone(req["phone"]), "duplicate": duplicate}))
     return response(200 if duplicate else 202, {"orderId": order_id, "status": order["status"],
                                                 "totalAmount": int(order["totalAmount"]), "duplicate": duplicate})

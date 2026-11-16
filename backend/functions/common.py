@@ -15,6 +15,8 @@ INVENTORY = dynamodb.Table(os.environ.get("INVENTORY_TABLE", "inventory"))
 PAYMENTS = dynamodb.Table(os.environ.get("PAYMENTS_TABLE", "payments"))
 IDEMPOTENCY = dynamodb.Table(os.environ.get("IDEMPOTENCY_TABLE", "idempotency"))
 NOTIFICATIONS = dynamodb.Table(os.environ.get("NOTIFICATIONS_TABLE", "notifications"))
+# 전화번호는 스트림이 없는 이 테이블에만 둔다. 주문 테이블에 넣으면 Streams → 이벤트 버스(→ 통계 S3)로 흘러간다
+CONTACTS = dynamodb.Table(os.environ.get("CONTACTS_TABLE", "contacts"))
 
 # 주문·결제·알림 기록은 이 기간이 지나면 DynamoDB TTL로 지워진다
 RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "30"))
