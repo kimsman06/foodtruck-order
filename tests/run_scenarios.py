@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""배포된 주문 API로 Saga·이벤트 처리 검증 시나리오(T-1 ~ T-11)를 실행한다.
+"""배포된 서비스로 Saga·이벤트·보안 검증 시나리오(T-1 ~ T-15)를 실행한다.
 
-사용법: python3 tests/run_scenarios.py <CloudFrontUrl> [--direct <ApiUrl>] [시나리오 ID ...]
-모든 요청은 CloudFront로 보낸다. --direct에는 스택 출력 ApiUrl을 주며, T-10이 이 주소로 직접 호출해 403을 확인한다.
+사용법: python3 tests/run_scenarios.py <CloudFrontUrl> [--direct <ApiUrl>] [--accounts 파일] [시나리오 ID ...]
+
+- 모든 요청은 CloudFront(/api)로 보낸다. --direct에는 스택 출력 ApiUrl을 주며, T-10이 직접 호출해 403을 확인한다.
+- 로그인 정보는 scripts/seed.py가 만든 계정 파일(기본 ~/.config/foodtruck/demo-accounts.txt)에서 읽고,
+  Cognito 설정은 <CloudFrontUrl>/config.json에서 읽는다.
+- 주문은 검증용 고객(testers 그룹)으로 하고 testFlags.mockPg로 모의 PG를 쓴다. 메뉴 준비와 상태 변경은 운영자 계정으로 한다.
 표준 라이브러리만 쓴다. 결과는 tests/results/ 아래 JSON으로도 저장한다.
 """
 import argparse
+import datetime
 import json
 import sys
 import time
@@ -15,56 +20,102 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from ws_client import WsClient  # noqa: E402
+
 _args = argparse.ArgumentParser(usage=__doc__)
 _args.add_argument("cdn_url")
 _args.add_argument("--direct", default=None)
+_args.add_argument("--accounts", default=str(Path.home() / ".config" / "foodtruck" / "demo-accounts.txt"))
 _args.add_argument("only", nargs="*")
 ARGS = _args.parse_args()
-API = ARGS.cdn_url.rstrip("/")
-DIRECT = ARGS.direct.rstrip("/") if ARGS.direct else None
+CDN = ARGS.cdn_url.rstrip("/")
+API = CDN + "/api"
+DIRECT = ARGS.direct.rstrip("/") + "/api" if ARGS.direct else None
 ONLY = set(ARGS.only)
 TRUCK = f"truck-{uuid.uuid4().hex[:6]}"
 TERMINAL = {"CONFIRMED", "CANCELLED", "COOKING", "READY", "COMPLETED"}
+KST = datetime.timezone(datetime.timedelta(hours=9))
 
 
-def call(method, path, body=None, headers=None, base=None):
-    req = urllib.request.Request((base or API) + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+def http(method, url, body=None, headers=None):
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, json.loads(r.read() or b"{}")
+            raw = r.read() or b"{}"
+            status = r.status
     except urllib.error.HTTPError as e:
-        raw = e.read() or b"{}"
-        try:
-            return e.code, json.loads(raw)
-        except json.JSONDecodeError:  # CloudFront·API Gateway 오류 페이지는 JSON이 아닐 수 있다
-            return e.code, {"raw": raw[:200].decode(errors="replace")}
+        raw, status = e.read() or b"{}", e.code
+    try:
+        return status, json.loads(raw)
+    except json.JSONDecodeError:  # CloudFront·API Gateway 오류 페이지는 JSON이 아닐 수 있다
+        return status, {"raw": raw[:200].decode(errors="replace")}
 
 
+# ── 로그인 ─────────────────────────────────────────────
+CONFIG = http("GET", f"{CDN}/config.json")[1]
+
+
+def load_accounts(path):
+    accounts = {}
+    for line in Path(path).read_text().splitlines():
+        parts = line.split()
+        if len(parts) == 3 and not line.startswith("#"):
+            accounts[parts[0]] = (parts[1], parts[2])
+    return accounts
+
+
+def login(email, password):
+    url = f"https://cognito-idp.{CONFIG['region']}.amazonaws.com/"
+    req = urllib.request.Request(url, method="POST", data=json.dumps({
+        "AuthFlow": "USER_PASSWORD_AUTH", "ClientId": CONFIG["userPoolClientId"],
+        "AuthParameters": {"USERNAME": email, "PASSWORD": password},
+    }).encode(), headers={"Content-Type": "application/x-amz-json-1.1",
+                          "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read())["AuthenticationResult"]["IdToken"]
+
+
+ACCOUNTS = load_accounts(ARGS.accounts)
+TOKENS = {role: login(*cred) for role, cred in ACCOUNTS.items()}
+TESTER, ADMIN, CUSTOMER = TOKENS["tester"], TOKENS["admin"], TOKENS["customer"]
+
+
+def call(method, path, body=None, headers=None, token=TESTER, base=None):
+    h = dict(headers or {})
+    if token:
+        h["Authorization"] = token
+    return http(method, (base or API) + path, body, h)
+
+
+# ── 도우미 ─────────────────────────────────────────────
 PRICE = 5000
 
 
-def set_stock(menu, stock, price=PRICE):
-    status, body = call("PUT", f"/trucks/{TRUCK}/menus/{menu}", {"stock": stock, "price": price})
+def set_stock(menu, stock, price=PRICE, truck=None):
+    status, body = call("PUT", f"/trucks/{truck or TRUCK}/menus/{menu}", {"name": menu, "stock": stock, "price": price},
+                        token=ADMIN)
     assert status == 200, (status, body)
 
 
-def stock(menu):
+def stock(menu, truck=None):
     # 메뉴 조회는 CloudFront가 몇 초 캐시하므로, 캐시 키인 v를 매번 바꿔 원본 재고를 읽는다
-    return call("GET", f"/trucks/{TRUCK}/menus/{menu}?v={uuid.uuid4().hex}")[1]["stock"]
+    return call("GET", f"/trucks/{truck or TRUCK}/menus/{menu}?v={uuid.uuid4().hex}", token=None)[1]["stock"]
 
 
-def order(menu, qty=1, flags=None, key=None, phone=None):
-    body = {"truckId": TRUCK, "items": [{"menuId": menu, "qty": qty}], "testFlags": flags or {}}
+def order(menu, qty=1, flags=None, key=None, phone=None, truck=None, token=TESTER):
+    body = {"truckId": truck or TRUCK, "items": [{"menuId": menu, "qty": qty}],
+            "testFlags": {"mockPg": True, **(flags or {})}}
     if phone:
         body["phone"] = phone
-    status, resp = call("POST", "/orders", body, {"Idempotency-Key": key or str(uuid.uuid4())})
-    assert status in (200, 202), (status, resp)
+    status, resp = call("POST", "/orders", body, {"Idempotency-Key": key or str(uuid.uuid4())}, token=token)
+    assert status in (200, 201), (status, resp)
     return resp["orderId"]
 
 
-def get(order_id):
-    return call("GET", f"/orders/{order_id}")[1]
+def get(order_id, token=TESTER):
+    return call("GET", f"/orders/{order_id}", token=token)[1]
 
 
 def wait(order_id, pred, timeout=90):
@@ -78,21 +129,25 @@ def wait(order_id, pred, timeout=90):
 
 
 def awaiting_payment(o):
-    return o.get("stage") == "AWAITING_PAYMENT" or o["status"] in TERMINAL
+    return o["status"] == "AWAITING_PAYMENT" or o["status"] in TERMINAL
 
 
 def settled(o):
     return o["status"] in TERMINAL
 
 
-def pay(order_id, result="success", amount=None):
+def pay(order_id, result="success", amount=None, code="PAY_PROCESS_CANCELED"):
     """PG 결제창 결과 콜백을 흉내 낸다. amount를 주지 않으면 주문 금액을 그대로 보고한다."""
     if result != "success":
-        return call("POST", f"/orders/{order_id}/payment", {"result": result})
+        return call("POST", f"/orders/{order_id}/payment", {"result": "fail", "code": code, "message": "검증용 실패"})
     if amount is None:
         amount = get(order_id)["order"]["totalAmount"]
     return call("POST", f"/orders/{order_id}/payment",
                 {"result": "success", "amount": amount, "paymentKey": f"mock-{uuid.uuid4().hex[:12]}"})
+
+
+def set_status(order_id, status, token=ADMIN):
+    return call("PATCH", f"/orders/{order_id}/status", {"status": status}, token=token)
 
 
 def notified(info):
@@ -108,6 +163,10 @@ def wait_notifications(order_id, expected, timeout=30):
     return info
 
 
+def cancelled_with(info, code):
+    return info["order"]["status"] == "CANCELLED" and info["order"].get("cancelReason") == code
+
+
 RESULTS = []
 
 
@@ -120,20 +179,25 @@ def check(tid, title, conditions, detail):
         print(f"        {'o' if value else 'x'} {name}")
 
 
+# ── 시나리오 ───────────────────────────────────────────
 def t1():
     set_stock("tteokbokki", 5, price=4500)
     oid = order("tteokbokki", qty=2, phone="010-1234-5678")
     wait(oid, awaiting_payment)
     pay(oid)
     info = wait(oid, settled)
+    confirmed = info["order"]
     for s in ("COOKING", "READY", "COMPLETED"):
-        call("PATCH", f"/orders/{oid}/status", {"status": s})
+        set_status(oid, s)
     info = wait_notifications(oid, ["CONFIRMED", "COOKING", "READY", "COMPLETED"])
     n = notified(info)
+    item = (info["order"].get("items") or [{}])[0]
     check("T-1", "정상 주문", {
         "주문 CONFIRMED 후 사업자 상태 변경까지 완료": info["order"]["status"] == "COMPLETED",
+        "확정 때 픽업 번호 부여": isinstance(confirmed.get("pickupNumber"), int) and confirmed["pickupNumber"] >= 1,
         "재고 5 → 3": stock("tteokbokki") == 3,
         "서버가 계산한 금액 9000원(4500 × 2)": info["order"].get("totalAmount") == 9000,
+        "주문 항목에 주문 시점 name·unitPrice 저장": item.get("name") == "tteokbokki" and item.get("unitPrice") == 4500,
         "결제 승인 1건, 금액 9000원": (info["payment"] or {}).get("status") == "APPROVED" and info["payment"].get("amount") == 9000,
         "조회 응답의 전화번호는 마스킹됨": (info.get("contact") or {}).get("phone") == "010****5678",
         "주문 항목(이벤트로 나가는 NewImage)에 phone 없음": "phone" not in info["order"],
@@ -147,14 +211,14 @@ def t2():
     with ThreadPoolExecutor(10) as ex:
         ids = list(ex.map(lambda _: order("hotdog"), range(10)))
     infos = [wait(i, awaiting_payment) for i in ids]
-    winners = [i for i, info in zip(ids, infos) if info["order"].get("stage") == "AWAITING_PAYMENT"]
+    winners = [i for i, info in zip(ids, infos) if info["order"]["status"] == "AWAITING_PAYMENT"]
     cancelled = [info for info in infos if info["order"]["status"] == "CANCELLED"]
     if winners:
         pay(winners[0])
         wait(winners[0], settled)
     check("T-2", "재고 1개에 10명 동시 주문", {
         "결제 단계까지 간 주문 정확히 1건": len(winners) == 1,
-        "나머지 9건 품절로 취소": len(cancelled) == 9 and all(c["order"].get("cancelReason") == "OutOfStock" for c in cancelled),
+        "나머지 9건 품절(SOLD_OUT)로 취소": len(cancelled) == 9 and all(c["order"].get("cancelReason") == "SOLD_OUT" for c in cancelled),
         "재고가 음수가 아닌 0": stock("hotdog") == 0,
         "승자 주문 CONFIRMED": bool(winners) and get(winners[0])["order"]["status"] == "CONFIRMED",
     }, {"winners": winners, "cancelReasons": [c["order"].get("cancelReason") for c in cancelled]})
@@ -167,7 +231,7 @@ def t3():
     pay(oid)
     info = wait(oid, settled)
     check("T-3", "PG 결제 승인 실패", {
-        "주문 CANCELLED (사유 PaymentDeclined)": info["order"]["status"] == "CANCELLED" and info["order"].get("cancelReason") == "PaymentDeclined",
+        "주문 CANCELLED (PAYMENT_FAILED)": cancelled_with(info, "PAYMENT_FAILED"),
         "재고 원상 복구(3)": stock("taco") == 3,
         "예약 기록 정리됨": info["reservationHeld"] is False,
         "결제 기록 없음": info["payment"] is None,
@@ -181,7 +245,7 @@ def t3b():
     pay(oid, "fail")
     info = wait(oid, settled)
     check("T-3b", "고객이 결제창에서 결제 취소", {
-        "주문 CANCELLED (사유 PaymentFailed)": info["order"]["status"] == "CANCELLED" and info["order"].get("cancelReason") == "PaymentFailed",
+        "주문 CANCELLED (PAYMENT_CANCELED)": cancelled_with(info, "PAYMENT_CANCELED"),
         "재고 원상 복구(2)": stock("churros") == 2,
     }, {"orderId": oid})
 
@@ -194,7 +258,7 @@ def t4():
     info = wait(oid, settled, timeout=150)
     late = pay(oid)[0]
     check("T-4", "결제 시간 초과", {
-        "주문 CANCELLED (사유 States.Timeout)": info["order"]["status"] == "CANCELLED" and info["order"].get("cancelReason") == "States.Timeout",
+        "주문 CANCELLED (PAYMENT_TIMEOUT)": cancelled_with(info, "PAYMENT_TIMEOUT"),
         "재고 원상 복구(2)": stock("kebab") == 2,
         "시간 초과 후 늦은 결제 요청 거절(409)": late == 409,
     }, {"orderId": oid})
@@ -226,7 +290,7 @@ def t6():
     pay(oid)
     info = wait(oid, settled)
     check("T-6", "결제 성공 후 주문 확정 실패", {
-        "주문 CANCELLED (사유 ConfirmFailed)": info["order"]["status"] == "CANCELLED" and info["order"].get("cancelReason") == "ConfirmFailed",
+        "주문 CANCELLED (CONFIRM_FAILED)": cancelled_with(info, "CONFIRM_FAILED"),
         "결제 REFUNDED": (info["payment"] or {}).get("status") == "REFUNDED",
         "재고 원상 복구(2)": stock("burger") == 2,
     }, {"orderId": oid})
@@ -253,7 +317,7 @@ def t8():
     pay(oid)
     info = wait(oid, settled, timeout=120)
     check("T-8", "확정 실패 + 환불 API도 계속 실패", {
-        "주문 CANCELLED": info["order"]["status"] == "CANCELLED",
+        "주문 CANCELLED (CONFIRM_FAILED)": cancelled_with(info, "CONFIRM_FAILED"),
         "결제는 APPROVED로 남음(수동 환불 대상)": (info["payment"] or {}).get("status") == "APPROVED",
         "재고 원상 복구(2)": stock("dumpling") == 2,
     }, {"orderId": oid, "note": "ManualRefundQueue 메시지는 배포 후 큐에서 따로 확인한다"})
@@ -277,15 +341,17 @@ def t10():
         check("T-10", "API Gateway 직접 호출 차단", {"--direct <ApiUrl>을 줘서 실행": False}, {})
         return
     set_stock("ramen", 3)
+    # 유효한 로그인 토큰이 있어도 CloudFront를 거치지 않으면(API 키 없음) 막혀야 한다
     direct_get = call("GET", f"/trucks/{TRUCK}/menus/ramen", base=DIRECT)[0]
     direct_post = call("POST", "/orders", {"truckId": TRUCK, "items": [{"menuId": "ramen", "qty": 1}]},
                        {"Idempotency-Key": str(uuid.uuid4())}, base=DIRECT)[0]
-    direct_put = call("PUT", f"/trucks/{TRUCK}/menus/ramen", {"stock": 999, "price": 1}, base=DIRECT)[0]
-    via_cdn = call("GET", f"/trucks/{TRUCK}/menus/ramen?v={uuid.uuid4().hex}")[0]
+    direct_put = call("PUT", f"/trucks/{TRUCK}/menus/ramen", {"name": "ramen", "stock": 999, "price": 1}, token=ADMIN,
+                      base=DIRECT)[0]
+    via_cdn = call("GET", f"/trucks/{TRUCK}/menus/ramen?v={uuid.uuid4().hex}", token=None)[0]
     check("T-10", "API Gateway 직접 호출 차단", {
         "직접 GET 메뉴 403": direct_get == 403,
         "직접 POST 주문 403": direct_post == 403,
-        "직접 PUT 재고 변경 403": direct_put == 403,
+        "직접 PUT 재고 변경 403(운영자 토큰이어도)": direct_put == 403,
         "재고가 바뀌지 않음(3)": stock("ramen") == 3,
         "CloudFront 경유 조회는 200": via_cdn == 200,
     }, {"direct": [direct_get, direct_post, direct_put], "cdn": via_cdn})
@@ -298,15 +364,104 @@ def t11():
     pay(oid, amount=100)  # PG 결제창에서 금액을 낮춰 결제했다고 보고한 상황
     info = wait(oid, settled)
     check("T-11", "결제 금액 위변조(콜백 amount 100원, 주문 4000원)", {
-        "주문 CANCELLED (사유 AmountMismatch)": info["order"]["status"] == "CANCELLED" and info["order"].get("cancelReason") == "AmountMismatch",
+        "주문 CANCELLED (AMOUNT_MISMATCH)": cancelled_with(info, "AMOUNT_MISMATCH"),
         "결제 승인 기록 없음": info["payment"] is None,
         "재고 원상 복구(2)": stock("sundae") == 2,
         "예약 기록 정리됨": info["reservationHeld"] is False,
     }, {"orderId": oid})
 
 
+def t12():
+    set_stock("gimbap", 3)
+    body = {"truckId": TRUCK, "items": [{"menuId": "gimbap", "qty": 1}]}
+    no_token = call("POST", "/orders", body, {"Idempotency-Key": str(uuid.uuid4())}, token=None)[0]
+    bad_token = call("POST", "/orders", body, {"Idempotency-Key": str(uuid.uuid4())}, token="not-a-jwt")[0]
+    my_orders = call("GET", "/me/orders", token=None)[0]
+    public_trucks = call("GET", "/trucks", token=None)[0]
+    check("T-12", "로그인 없이 호출", {
+        "토큰 없이 주문 401": no_token == 401,
+        "잘못된 토큰으로 주문 401": bad_token == 401,
+        "토큰 없이 내 주문 401": my_orders == 401,
+        "트럭 목록은 공개(200)": public_trucks == 200,
+        "재고 그대로(3)": stock("gimbap") == 3,
+    }, {"codes": [no_token, bad_token, my_orders, public_trucks]})
+
+
+def t13():
+    set_stock("odeng", 3)
+    oid = order("odeng")
+    wait(oid, awaiting_payment)
+    other_customer = call("GET", f"/orders/{oid}", token=CUSTOMER)[0]
+    other_pay = call("POST", f"/orders/{oid}/payment", {"result": "success", "amount": PRICE, "paymentKey": "x"},
+                     token=CUSTOMER)[0]
+    owner_role = next(r for r in TOKENS if r.startswith("owner:"))
+    other_owner = call("GET", f"/orders/{oid}", token=TOKENS[owner_role])[0]
+    owner_put = call("PUT", f"/trucks/{TRUCK}/menus/odeng", {"name": "odeng", "stock": 0, "price": 1},
+                     token=TOKENS[owner_role])[0]
+    customer_stats = call("GET", "/admin/stats", token=CUSTOMER)[0]
+    mine = call("GET", "/me/orders")[1]
+    pay(oid)
+    wait(oid, settled)
+    check("T-13", "남의 주문·남의 트럭 접근", {
+        "다른 고객이 주문 조회 403": other_customer == 403,
+        "다른 고객이 결제 콜백 403": other_pay == 403,
+        "다른 트럭 사업자가 주문 조회 403": other_owner == 403,
+        "다른 트럭 사업자가 메뉴 수정 403": owner_put == 403,
+        "고객이 운영 통계 조회 403": customer_stats == 403,
+        "내 주문 목록에 이 주문이 있음": any(o.get("orderId") == oid for o in mine.get("orders", [])),
+    }, {"orderId": oid, "codes": [other_customer, other_pay, other_owner, owner_put, customer_stats]})
+
+
+def t14():
+    if not CONFIG.get("wsUrl"):
+        check("T-14", "WebSocket 실시간 알림", {"config.json에 wsUrl 있음": False}, {})
+        return
+    truck = "truck-hotdog"  # 시드된 사업자가 있는 트럭이어야 사업자 알림을 받는다
+    owner = TOKENS.get(f"owner:{truck}")
+    rejected = WsClient(f"{CONFIG['wsUrl']}?token=bad").status
+    customer_ws = WsClient(f"{CONFIG['wsUrl']}?token={TESTER}")
+    owner_ws = WsClient(f"{CONFIG['wsUrl']}?token={owner}")
+    time.sleep(1)
+    oid = order("lemonade", truck=truck)
+    wait(oid, awaiting_payment)
+    pay(oid)
+    wait(oid, settled)
+    status_msg = customer_ws.wait_for(lambda m: m.get("type") == "ORDER_STATUS" and m.get("orderId") == oid
+                                      and m.get("status") == "CONFIRMED")
+    new_order = owner_ws.wait_for(lambda m: m.get("type") == "NEW_ORDER" and (m.get("order") or {}).get("orderId") == oid)
+    customer_ws.close()
+    owner_ws.close()
+    check("T-14", "WebSocket 실시간 알림", {
+        "잘못된 토큰 연결 거부": rejected != 101,
+        "고객·사업자 연결 성공": customer_ws.status == 101 and owner_ws.status == 101,
+        "고객이 CONFIRMED 상태 메시지 수신(픽업 번호 포함)": bool(status_msg) and bool(status_msg.get("pickupNumber")),
+        "사업자가 NEW_ORDER 수신": bool(new_order),
+    }, {"orderId": oid, "customerMessages": customer_ws.messages[-5:], "ownerMessages": owner_ws.messages[-3:]})
+
+
+def t15():
+    set_stock("bungeoppang", 5, price=3000)
+    oid = order("bungeoppang", qty=2)
+    wait(oid, awaiting_payment)
+    pay(oid)
+    wait(oid, settled)
+    today = datetime.datetime.now(KST).strftime("%Y-%m-%d")
+    print("        (Firehose 버퍼 비우기와 Athena 조회를 기다리는 중, 최대 약 4분)")
+    found, body, status = None, {}, 0
+    end = time.time() + 240
+    while time.time() < end and not found:
+        time.sleep(20)
+        status, body = call("GET", f"/admin/stats?date={today}", token=ADMIN)
+        found = next((t for t in body.get("byTruck", []) if t.get("truckId") == TRUCK), None)
+    check("T-15", "운영 통계(EventBridge → Firehose → S3 → Athena)", {
+        "운영자 통계 조회 200": status == 200,
+        "이 트럭 매출 6000원 집계": bool(found) and found.get("revenue") == 6000 and found.get("orders") == 1,
+        "시간대별 집계 있음": bool(body.get("byHour")),
+    }, {"orderId": oid, "byTruck": body.get("byTruck"), "status": status})
+
+
 SCENARIOS = {"T-1": t1, "T-2": t2, "T-3": t3, "T-3b": t3b, "T-4": t4, "T-5": t5, "T-6": t6, "T-7": t7, "T-8": t8, "T-9": t9,
-             "T-10": t10, "T-11": t11}
+             "T-10": t10, "T-11": t11, "T-12": t12, "T-13": t13, "T-14": t14, "T-15": t15}
 
 if __name__ == "__main__":
     print(f"API: {API}\n테스트용 푸드트럭: {TRUCK}\n")
