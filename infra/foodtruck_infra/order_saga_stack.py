@@ -20,8 +20,6 @@ class OrderSagaStack(Stack):
                  web_acl_arn: str | None = None, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
         Tags.of(self).add("Project", "foodtruck-order")
-        # 토스페이먼츠 클라이언트 키는 공개용이지만 저장소에는 쓰지 않고 배포 때 -c tossClientKey=... 로 받는다
-        toss_client_key = self.node.try_get_context("tossClientKey") or ""
 
         data = Data(self, "Data")
         CfnOutput(self, "InventoryTableName", value=data.inventory.table_name, description="scripts/seed.py가 트럭과 메뉴를 넣는다")
@@ -33,7 +31,8 @@ class OrderSagaStack(Stack):
         auth = Auth(self, "Auth", functions=functions)
 
         # ── payments ──
-        Payments(self, "Payments", payment_functions=[saga.pay_fn, saga.refund_fn])
+        # 토스 시크릿 키(Secrets Manager)와 클라이언트 키(SSM, config.json으로 내려줌)
+        payments = Payments(self, "Payments", payment_functions=[saga.pay_fn, saga.refund_fn])
 
         # ── analytics ──
         analytics = Analytics(self, "Analytics", bus=order_events.bus, functions=functions)
@@ -46,7 +45,7 @@ class OrderSagaStack(Stack):
                   stats_fn=analytics.stats_fn)
 
         # ── hosting ──
-        hosting = Hosting(self, "Hosting", api=api, auth=auth, realtime=realtime, toss_client_key=toss_client_key,
+        hosting = Hosting(self, "Hosting", api=api, auth=auth, realtime=realtime, toss_client_key=payments.client_key_value,
                           web_acl_arn=web_acl_arn)
 
         # ── observability ──

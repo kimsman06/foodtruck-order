@@ -13,7 +13,8 @@ class OrderSaga(Construct):
         fn = lambda name, module: functions.make(self, name, module)  # noqa: E731
         reserve_fn = fn("ReserveInventoryFn", "reserve_inventory")
         release_fn = fn("ReleaseInventoryFn", "release_inventory")
-        wait_fn = fn("WaitForPaymentFn", "wait_for_payment")
+        wait_fn = functions.make(self, "WaitForPaymentFn", "wait_for_payment",
+                                 environment={"PAYMENT_TIMEOUT_SECONDS": str(payment_timeout_seconds)})
         # 결제 승인·환불 함수는 PG(토스페이먼츠) 호출 시간을 고려해 넉넉히 둔다
         self.pay_fn = functions.make(self, "ProcessPaymentFn", "process_payment", timeout_seconds=30)
         self.refund_fn = functions.make(self, "RefundPaymentFn", "refund_payment", timeout_seconds=30)

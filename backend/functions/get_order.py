@@ -4,7 +4,7 @@
 """
 from boto3.dynamodb.conditions import Key
 
-from api_util import ApiError, handle, path_param, public_order, require_caller
+from api_util import ApiError, customer_key, handle, path_param, public_order, require_caller
 from common import (CONTACTS, INVENTORY, NOTIFICATIONS, ORDERS, PAYMENTS, caller, mask_phone, order_key, owns_truck,
                     reservation_key, response)
 
@@ -26,8 +26,14 @@ def handler(event, _ctx):
     reservation = INVENTORY.get_item(Key=reservation_key(order["truckId"], order_id), ConsistentRead=True).get("Item")
     payment = PAYMENTS.get_item(Key={"pk": f"PAY#{order_id}"}, ConsistentRead=True).get("Item")
     notes = NOTIFICATIONS.query(KeyConditionExpression=Key("pk").eq(order_id), ConsistentRead=True)["Items"]
+    view = public_order(order)
+    if order.get("customerId") == who["sub"]:
+        # 다른 탭·기기에서 결제를 이어 할 때 쓴다(docs/PLAN.md). 사업자·운영자 응답에는 넣지 않는다
+        view["customerKey"] = customer_key(order["customerId"])
+        if order.get("paymentDeadline"):
+            view["paymentDeadline"] = order["paymentDeadline"]
     return response(200, {
-        "order": public_order(order),
+        "order": view,
         "contact": {"phone": mask_phone(contact.get("phone"))},
         "reservationHeld": reservation is not None,
         "payment": payment,

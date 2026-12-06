@@ -60,8 +60,11 @@ def customer_key(sub):
 
 
 def public_order(order):
-    """조회 응답용 주문. 작업 토큰(Saga 재개 권한)과 내부 키는 내보내지 않는다."""
-    return {k: v for k, v in order.items() if k not in ("pk", "taskToken")}
+    """조회 응답용 주문. 작업 토큰(Saga 재개 권한)과 내부 키는 내보내지 않는다.
+
+    결제 마감 시각은 결제를 이어 할 고객에게만 필요하므로 여기서 빼고, get_order가 주문한 고객에게만 붙인다.
+    """
+    return {k: v for k, v in order.items() if k not in ("pk", "taskToken", "paymentDeadline")}
 
 
 def menu_view(truck_id, item):
