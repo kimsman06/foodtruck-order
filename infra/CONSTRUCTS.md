@@ -7,7 +7,7 @@ API·화면 계약은 `docs/PLAN.md`를 따른다. 이 문서는 구성 요소�
 
 | 담당 | 인프라 파일 | Lambda 코드(`backend/functions/`) |
 |------|-------------|------------------------------------|
-| 통합(cloud-impl 본 세션) | `order_saga_stack.py`, `constructs/base.py`, `data.py`, `events.py`, `saga.py` | `common.py`, `reserve_inventory.py`, `release_inventory.py`, `wait_for_payment.py`, `confirm_order.py`, `cancel_order.py` |
+| 통합 | `order_saga_stack.py`, `constructs/base.py`, `data.py`, `events.py`, `saga.py` | `common.py`, `reserve_inventory.py`, `release_inventory.py`, `wait_for_payment.py`, `confirm_order.py`, `cancel_order.py` |
 | auth/api | `constructs/auth.py`, `constructs/api.py` | `create_order.py`, `get_order.py`, `update_status.py`, `inventory_admin.py`, `payment_callback.py`, 새 함수(`list_trucks.py`, `get_menus.py`, `my_orders.py`, `owner_orders.py` 등) |
 | realtime | `constructs/realtime.py` | `notify.py`, `ws_*.py`, `jwt_verify.py` |
 | hosting | `constructs/hosting.py`, `waf_stack.py`, `infra/app.py`, `infra/cloudfront-functions/` | 없음 |
