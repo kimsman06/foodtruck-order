@@ -101,7 +101,7 @@ export interface AdminLive {
   updatedAt: number
   totals: LiveCounts
   /** soldOutMenus: 품절 메뉴 이름 목록(이름이 없으면 menuId) */
-  byTruck: (LiveCounts & { truckId: string; soldOutMenus?: string[] })[]
+  byTruck: (LiveCounts & { truckId: string; name?: string; soldOutMenus?: string[] })[]
 }
 
 export interface AdminStats {

@@ -92,7 +92,7 @@ export default function AdminLive() {
     const before = new Map((prev?.byTruck ?? []).map((t) => [t.truckId, t]))
     return [...live.byTruck]
       .sort((a, b) => b.orders - a.orders || b.revenue - a.revenue)
-      .map((t) => ({ ...t, name: names[t.truckId] ?? t.truckId, delta: t.orders - (before.get(t.truckId)?.orders ?? t.orders) }))
+      .map((t) => ({ ...t, name: t.name ?? names[t.truckId] ?? t.truckId, delta: t.orders - (before.get(t.truckId)?.orders ?? t.orders) }))
   }, [live, prev, names])
 
   const d = (k: keyof LiveCounts) => (live && prev ? live.totals[k] - prev.totals[k] : 0)
