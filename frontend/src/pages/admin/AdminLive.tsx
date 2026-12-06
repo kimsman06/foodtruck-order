@@ -10,6 +10,7 @@ import type { AdminLive as Live, LiveCounts } from '../../types'
 const POLL_MS = 5000
 /** 흐름 그래프와 분당 계산에 쓰는 표본: 5초 × 60 = 5분 */
 const HISTORY = 60
+const FETCH_TIMEOUT_MS = 8000
 
 interface Sample {
   at: number
@@ -40,7 +41,11 @@ export default function AdminLive() {
 
   const load = useCallback(async () => {
     try {
-      const next = await api.getAdminLive()
+      // 응답 없이 걸린 요청 하나 때문에 폴링 전체가 멈추지 않도록 시간 제한을 둔다.
+      const next = await Promise.race([
+        api.getAdminLive(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('응답이 늦어 다시 시도합니다.')), FETCH_TIMEOUT_MS)),
+      ])
       setPrev(liveRef.current)
       liveRef.current = next
       setLive(next)
@@ -52,20 +57,35 @@ export default function AdminLive() {
     }
   }, [])
 
-  // 조회가 끝난 뒤 다음 조회를 예약해서, 응답이 느려도 요청이 겹치지 않게 한다. 탭이 숨겨져 있으면 건너뛴다.
+  // 조회가 끝난 뒤 다음 조회를 예약해서, 응답이 느려도 요청이 겹치지 않게 한다.
+  // 녹화 화면은 창이 가려졌다고 잘못 판단되는 일이 있어서 숨김 여부와 상관없이 계속 읽고, 다시 보이면 바로 읽는다.
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     const run = async () => {
-      if (document.visibilityState === 'visible') await load()
+      clearTimeout(timer)
+      await load()
       if (!stopped) timer = setTimeout(run, POLL_MS)
     }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void run()
+    }
     void run()
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       stopped = true
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }, [load])
+
+  // 마지막 조회가 몇 초 전인지 보여 줘서, 멈추면 화면에서 바로 알 수 있게 한다.
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const ageSec = fetchedAt ? Math.max(0, Math.round((nowMs - fetchedAt) / 1000)) : null
 
   // 분당 주문: 1분쯤 전 표본과 비교한다(표본이 1분보다 짧으면 있는 만큼으로 환산).
   const perMinute = useMemo(() => {
@@ -109,6 +129,7 @@ export default function AdminLive() {
 
       <p className="-mt-2 mb-4 text-sm text-stone-500" aria-live="polite">
         {fetchedAt ? `${clock(fetchedAt)} 조회` : '불러오는 중…'}
+        {ageSec !== null && ageSec > 12 && <span className="ml-2 font-semibold text-amber-700">· {ageSec}초째 갱신 없음</span>}
         {live && lagSec !== null && lagSec > 15 && <span className="ml-2 font-semibold text-amber-700">· 집계가 {lagSec}초 늦음</span>}
         {error && live && <span className="ml-2 font-semibold text-rose-600">· 갱신 실패, 다시 시도 중</span>}
       </p>
