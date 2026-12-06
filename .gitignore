@@ -6,3 +6,16 @@ __pycache__/
 .DS_Store
 .env
 cdk.context.json.bak
+
+# 비밀 값과 로컬 설정 (공개 저장소)
+.env*
+!.env.example
+*.pem
+*.key
+.secrets/
+*.local
+demo-accounts.txt
+
+# 프론트엔드 빌드 결과
+frontend/node_modules/
+frontend/dist/
