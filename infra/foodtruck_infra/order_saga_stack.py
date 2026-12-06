@@ -57,6 +57,10 @@ class OrderSagaStack(Stack):
             "notify_rule_dlq": realtime.rule_dlq,
             "rest_api": api.rest_api,
             "distribution": hosting.distribution,
+            "analytics_rule_dlq": analytics.rule_dlq,
+            "delivery_stream": analytics.delivery_stream,
+            # 구성 요소 아래의 Lambda 함수는 Observability가 찾아 쓴다(보상 함수 오류 경보)
+            "function_groups": {"saga": saga, "api": api, "realtime": realtime, "analytics": analytics},
         })
 
         CfnOutput(self, "CloudFrontUrl", value=hosting.url)
