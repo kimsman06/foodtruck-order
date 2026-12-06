@@ -116,7 +116,6 @@ export default function AdminLive() {
   }, [live, prev, names])
 
   const d = (k: keyof LiveCounts) => (live && prev ? live.totals[k] - prev.totals[k] : 0)
-  const lagSec = live && fetchedAt ? Math.max(0, Math.round((fetchedAt - live.updatedAt) / 1000)) : null
 
   return (
     <div>
@@ -130,7 +129,6 @@ export default function AdminLive() {
       <p className="-mt-2 mb-4 text-sm text-stone-500" aria-live="polite">
         {fetchedAt ? `${clock(fetchedAt)} 조회` : '불러오는 중…'}
         {ageSec !== null && ageSec > 12 && <span className="ml-2 font-semibold text-amber-700">· {ageSec}초째 갱신 없음</span>}
-        {live && lagSec !== null && lagSec > 15 && <span className="ml-2 font-semibold text-amber-700">· 집계가 {lagSec}초 늦음</span>}
         {error && live && <span className="ml-2 font-semibold text-rose-600">· 갱신 실패, 다시 시도 중</span>}
       </p>
 
