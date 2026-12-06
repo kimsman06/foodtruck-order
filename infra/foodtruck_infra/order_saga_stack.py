@@ -9,6 +9,7 @@ from .constructs.base import Functions
 from .constructs.data import Data
 from .constructs.events import OrderEvents
 from .constructs.hosting import Hosting
+from .constructs.live import Live
 from .constructs.observability import Observability
 from .constructs.payments import Payments
 from .constructs.realtime import Realtime
@@ -41,9 +42,13 @@ class OrderSagaStack(Stack):
         # ── realtime ──
         realtime = Realtime(self, "Realtime", data=data, functions=functions, bus=order_events.bus, auth=auth)
 
+        # ── live ──
+        # 운영자 실시간 현황: 이벤트 버스 → 집계 Lambda → 카운터 테이블, GET /api/admin/live 함수
+        live = Live(self, "Live", data=data, functions=functions, bus=order_events.bus)
+
         # ── api ──
         api = Api(self, "Api", data=data, functions=functions, state_machine=saga.state_machine, auth=auth,
-                  stats_fn=analytics.stats_fn)
+                  stats_fn=analytics.stats_fn, live_fn=live.admin_fn)
 
         # ── hosting ──
         hosting = Hosting(self, "Hosting", api=api, auth=auth, realtime=realtime, toss_client_key=payments.client_key_value,

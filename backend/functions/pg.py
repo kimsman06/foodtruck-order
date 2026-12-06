@@ -6,6 +6,11 @@ Step Functions는 예외 클래스 이름으로 재시도·보상을 고르므�
 - PgUnavailable: 5xx·시간 초과·네트워크 오류. 일시 장애라 재시도할 가치가 있다.
 
 보안: 시크릿 키, Authorization 헤더, 카드 정보는 절대 로그에 남기지 않는다. 로그에는 code/message/orderId만 쓴다.
+
+모의 승인 지연(부하 시연): 주문 testFlags.mockPgDelayMs(0~5000)만큼 기다린 뒤 승인·거절한다. 실제 PG 응답 시간을
+흉내 내 Lambda 동시 실행과 Saga 진행이 실제와 비슷하게 보이게 하려는 것이다. 값이 없으면 기다리지 않는다(T-1~T-15 그대로).
+호출하는 process_payment는 이 값을 넘기지 않으므로, 모의 PG일 때만 주문 테이블에서 testFlags를 읽는다
+(결제 함수는 이미 주문 테이블 읽기 권한이 있다).
 """
 import base64
 import datetime
@@ -23,6 +28,8 @@ API_BASE = "https://api.tosspayments.com/v1/payments"
 TIMEOUT_SECONDS = 10  # Lambda 제한 시간(30초) 안에 승인 + 상태 조회 두 번까지 들어가도록
 SECRET_CACHE_SECONDS = 300  # 키를 바꿨을 때 실행 중인 컨테이너도 이 시간 안에 새 키를 읽게 한다
 KEY_PREFIXES = ("test_sk_", "test_gsk_", "live_sk_", "live_gsk_")
+# 모의 승인 지연 상한. 결제 Lambda 제한 시간 30초 안에서 주문 조회와 Saga 재시도(PgUnavailable)까지 넉넉히 들어간다
+MOCK_DELAY_MAX_MS = 5000
 
 # 4xx지만 토스 쪽 일시 장애라 다시 보내면 성공할 수 있는 코드
 RETRYABLE_CODES = {
@@ -144,11 +151,50 @@ def _approval(payment, amount):
     }
 
 
+# ── 모의 승인 지연 ─────────────────────────────────────────────────
+
+_orders_table = None
+
+
+def _clamp_delay(raw):
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return min(max(value, 0), MOCK_DELAY_MAX_MS)
+
+
+def _order_delay_ms(order_id):
+    """주문의 testFlags.mockPgDelayMs. 읽지 못하면 0(지연은 시연용이라 결제를 실패시키지 않는다)."""
+    global _orders_table
+    table_name = os.environ.get("ORDERS_TABLE")
+    if not table_name:
+        return 0
+    try:
+        if _orders_table is None:
+            _orders_table = boto3.resource("dynamodb").Table(table_name)
+        item = _orders_table.get_item(Key={"pk": f"ORDER#{order_id}"}, ProjectionExpression="testFlags").get("Item")
+    except Exception as err:  # noqa: BLE001
+        _log(op="mockDelay", orderId=order_id, code="LOOKUP_FAILED", message=type(err).__name__)
+        return 0
+    return ((item or {}).get("testFlags") or {}).get("mockPgDelayMs")
+
+
+def _mock_wait(order_id, delay_ms):
+    wait = _clamp_delay(_order_delay_ms(order_id) if delay_ms is None else delay_ms)
+    if wait:
+        time.sleep(wait / 1000)
+
+
 # ── 공개 함수 ─────────────────────────────────────────────────────
 
-def approve(order_id, payment_key, amount, *, mock, simulate=None):
-    """결제 승인. 금액 검증은 호출하는 쪽에서 끝낸 뒤 서버가 계산한 금액으로 부른다."""
+def approve(order_id, payment_key, amount, *, mock, simulate=None, delay_ms=None):
+    """결제 승인. 금액 검증은 호출하는 쪽에서 끝낸 뒤 서버가 계산한 금액으로 부른다.
+
+    delay_ms: 모의 승인 지연(ms). None이면 주문의 testFlags.mockPgDelayMs를 읽는다. 실제 토스 호출에는 쓰지 않는다.
+    """
     if mock:
+        _mock_wait(order_id, delay_ms)
         if simulate == "fail":
             raise PaymentDeclined(f"PG 승인 거절: {order_id}")
         return {"paymentKey": payment_key, "approvedAmount": amount, "approvedAt": int(time.time() * 1000),

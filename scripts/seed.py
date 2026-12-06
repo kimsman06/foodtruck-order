@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""시연용 데이터와 계정을 만든다: 푸드트럭 3대와 메뉴, 고객·검증용 고객·트럭별 사업자·운영자 계정.
+"""시연용 데이터와 계정을 만든다: 푸드트럭 3대와 부하 시연 트럭(truck-demo), 메뉴, 고객·검증용 고객·트럭별 사업자·운영자 계정.
 
 사용법(저장소 루트에서):
     infra/.venv/bin/python scripts/seed.py [--stack FoodtruckOrderSaga] [--reset-stock]
@@ -28,6 +28,11 @@ TRUCKS = [
         ("taco", "불고기 타코", 6000, 50), ("nachos", "치즈 나초", 5000, 40), ("quesadilla", "케사디야", 7000, 30)]},
     {"truckId": "truck-hotdog", "name": "핫도그 공장", "location": "공학관 광장", "waitMinutes": 5, "menus": [
         ("hotdog", "감자 핫도그", 3500, 100), ("corndog", "모짜렐라 핫도그", 4000, 80), ("lemonade", "레몬에이드", 3000, 120)]},
+    # 부하 시연(L-1~L-5) 전용 트럭. 사업자 보드에 모의 PG 주문도 보인다(owner_orders.DEMO_TRUCK_ID).
+    # 분당 수백 건을 몇 분 받아도 품절되지 않게 재고를 넉넉히 둔다. L-1용 재고 10개 메뉴는 부하 스크립트가 PUT으로 맞춘다
+    {"truckId": "truck-demo", "name": "축제 시연 트럭", "location": "대운동장 중앙 무대 옆", "waitMinutes": 10, "menus": [
+        ("demo-bibimbap", "시연 비빔밥", 6000, 500), ("demo-dumpling", "시연 군만두", 4000, 500),
+        ("demo-icetea", "시연 아이스티", 2500, 500)]},
 ]
 
 # role, 이메일, 그룹, custom:truckId
