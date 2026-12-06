@@ -104,12 +104,14 @@ def stock(menu, truck=None):
     return call("GET", f"/trucks/{truck or TRUCK}/menus/{menu}?v={uuid.uuid4().hex}", token=None)[1]["stock"]
 
 
-def order(menu, qty=1, flags=None, key=None, phone=None, truck=None, token=TESTER):
+def order(menu, qty=1, flags=None, key=None, phone=None, truck=None, token=TESTER, allow_sold_out=False):
     body = {"truckId": truck or TRUCK, "items": [{"menuId": menu, "qty": qty}],
             "testFlags": {"mockPg": True, **(flags or {})}}
     if phone:
         body["phone"] = phone
     status, resp = call("POST", "/orders", body, {"Idempotency-Key": key or str(uuid.uuid4())}, token=token)
+    if allow_sold_out and status == 409 and resp.get("code") == "SOLD_OUT":
+        return None  # 품절 사전 확인에서 바로 거절됐다(주문이 만들어지지 않음)
     assert status in (200, 201), (status, resp)
     return resp["orderId"]
 
@@ -209,7 +211,9 @@ def t1():
 def t2():
     set_stock("hotdog", 1)
     with ThreadPoolExecutor(10) as ex:
-        ids = list(ex.map(lambda _: order("hotdog"), range(10)))
+        results = list(ex.map(lambda _: order("hotdog", allow_sold_out=True), range(10)))
+    ids = [i for i in results if i]
+    rejected = len(results) - len(ids)
     infos = [wait(i, awaiting_payment) for i in ids]
     winners = [i for i, info in zip(ids, infos) if info["order"]["status"] == "AWAITING_PAYMENT"]
     cancelled = [info for info in infos if info["order"]["status"] == "CANCELLED"]
@@ -218,10 +222,11 @@ def t2():
         wait(winners[0], settled)
     check("T-2", "재고 1개에 10명 동시 주문", {
         "결제 단계까지 간 주문 정확히 1건": len(winners) == 1,
-        "나머지 9건 품절(SOLD_OUT)로 취소": len(cancelled) == 9 and all(c["order"].get("cancelReason") == "SOLD_OUT" for c in cancelled),
+        "나머지 9건은 409 SOLD_OUT 거절 또는 SOLD_OUT 취소": rejected + len(cancelled) == 9
+            and all(c["order"].get("cancelReason") == "SOLD_OUT" for c in cancelled),
         "재고가 음수가 아닌 0": stock("hotdog") == 0,
         "승자 주문 CONFIRMED": bool(winners) and get(winners[0])["order"]["status"] == "CONFIRMED",
-    }, {"winners": winners, "cancelReasons": [c["order"].get("cancelReason") for c in cancelled]})
+    }, {"winners": winners, "rejected409": rejected, "cancelReasons": [c["order"].get("cancelReason") for c in cancelled]})
 
 
 def t3():
