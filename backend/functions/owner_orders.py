@@ -27,8 +27,9 @@ def handler(event, _ctx):
 
     kw = {"IndexName": "byTruck", "KeyConditionExpression": Key("truckId").eq(truck_id), "ScanIndexForward": False,
           "Limit": LIMIT}
-    if status:
-        kw["FilterExpression"] = Attr("status").eq(status)
+    # 검증 스크립트 주문(testFlags.mockPg)은 사업자 보드에 보이지 않게 한다(시연 화면에 시험 주문이 섞이지 않게)
+    real_only = Attr("testFlags.mockPg").not_exists()
+    kw["FilterExpression"] = real_only & Attr("status").eq(status) if status else real_only
     # 필터는 읽은 뒤에 적용되므로, 원하는 개수가 찰 때까지(최대 5페이지) 이어 읽는다
     orders, start = [], None
     for _ in range(5):

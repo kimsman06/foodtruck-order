@@ -28,14 +28,15 @@ _IDENT_RE = re.compile(r"^[a-z0-9_]+$")
 
 # dt 파티션은 Firehose 도착 시각(KST) 기준이다. 23시 59분 결제 이벤트는 버퍼 때문에 다음 날 dt에 쓰일 수 있어
 # 그날과 다음 날 파티션을 함께 읽고, 실제 날짜는 이벤트 시각(KST)으로 다시 거른다.
-# 물음표 순서: 1) 그날 dt 2) 다음 날 dt 3) 그날 날짜
+# 검증 스크립트 주문(istest='true')은 기본으로 빼고, includeTest=true일 때만 넣는다(T-15)
+# 물음표 순서: 1) 그날 dt 2) 다음 날 dt 3) 시험 주문 포함 여부 4) 그날 날짜
 _SQL = """
 WITH ev AS (
   SELECT orderid, truckid, status,
          TRY_CAST(totalamount AS bigint) AS amount,
          try(from_iso8601_timestamp(eventtime)) AT TIME ZONE 'Asia/Seoul' AS kst
   FROM "{db}"."{table}"
-  WHERE dt IN (?, ?) AND status IN ('CONFIRMED', 'CANCELLED')
+  WHERE dt IN (?, ?) AND status IN ('CONFIRMED', 'CANCELLED') AND (? OR coalesce(istest, '') <> 'true')
 ),
 paid AS (
   SELECT orderid, arbitrary(truckid) AS truckid, max(amount) AS amount, min(kst) AS kst
@@ -72,7 +73,7 @@ def _literal(day):
     return f"'{day.isoformat()}'"
 
 
-def _run(day, deadline):
+def _run(day, deadline, include_test=False):
     """쿼리를 실행해 결과 행(헤더 제외)을 돌려준다. 시간이 넘으면 None."""
     if not (_IDENT_RE.match(DATABASE) and _IDENT_RE.match(TABLE)):
         raise RuntimeError("GLUE_DATABASE/GLUE_TABLE 환경 변수 형식이 잘못되었다")
@@ -80,7 +81,8 @@ def _run(day, deadline):
         QueryString=_SQL.format(db=DATABASE, table=TABLE),
         WorkGroup=WORKGROUP,
         QueryExecutionContext={"Database": DATABASE},
-        ExecutionParameters=[_literal(day), _literal(day + datetime.timedelta(days=1)), _literal(day)],
+        ExecutionParameters=[_literal(day), _literal(day + datetime.timedelta(days=1)),
+                             "true" if include_test else "false", _literal(day)],
     )["QueryExecutionId"]
 
     delay = 0.3
@@ -130,7 +132,8 @@ def handler(event, _ctx):
         return error(400, "BAD_REQUEST", "date는 YYYY-MM-DD 형식이어야 한다")
 
     try:
-        rows = _run(day, started + WAIT_SECONDS)
+        include_test = ((event.get("queryStringParameters") or {}).get("includeTest") or "").lower() == "true"
+        rows = _run(day, started + WAIT_SECONDS, include_test)
     except Exception as exc:  # noqa: BLE001
         print(f"통계 쿼리 실패: {exc}")
         return error(500, "STATS_FAILED", "통계를 계산하지 못했다")

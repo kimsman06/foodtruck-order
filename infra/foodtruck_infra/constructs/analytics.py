@@ -33,6 +33,8 @@ INPUT_PATHS = {
     "menuIds": f"{_IMG}.items.L[*].M.menuId.S",
     "qtys": f"{_IMG}.items.L[*].M.qty.N",
     "eventTime": "$.time",
+    # 검증 스크립트 주문(testers 계정, testFlags.mockPg)은 "true", 실제 주문은 경로가 없어 "". 통계 기본값에서 뺀다
+    "isTest": f"{_IMG}.testFlags.M.mockPg.BOOL",
 }
 # 문자열 변수는 따옴표 안에 넣는다. 경로가 없는 값(예: 확정 이벤트의 cancelReason)도 "" 로 남아 JSON이 깨지지 않는다.
 # 배열 변수(menuIds, qtys)는 따옴표 없이 넣어야 JSON 배열 그대로 들어간다(EventBridge 문서의 규칙).
@@ -40,14 +42,14 @@ INPUT_PATHS = {
 INPUT_TEMPLATE = (
     '{"orderId":"<orderId>","truckId":"<truckId>","status":"<status>","totalAmount":"<totalAmount>",'
     '"menuIds":<menuIds>,"qtys":<qtys>,"cancelReason":"<cancelReason>","createdAt":"<createdAt>",'
-    '"eventTime":"<eventTime>"}'
+    '"eventTime":"<eventTime>","isTest":"<isTest>"}'
 )
 
 # Glue 열 이름은 소문자다. OpenX JSON SerDe는 기본적으로 키를 대소문자 구분 없이 맞춘다
 COLUMNS = [
     ("orderid", "string"), ("truckid", "string"), ("status", "string"), ("totalamount", "string"),
     ("menuids", "array<string>"), ("qtys", "array<string>"), ("cancelreason", "string"),
-    ("createdat", "string"), ("eventtime", "string"),
+    ("createdat", "string"), ("eventtime", "string"), ("istest", "string"),
 ]
 
 

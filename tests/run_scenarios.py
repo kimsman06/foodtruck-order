@@ -458,10 +458,12 @@ def t15():
     end = time.time() + 240
     while time.time() < end and not found:
         time.sleep(20)
-        status, body = call("GET", f"/admin/stats?date={today}", token=ADMIN)
+        status, body = call("GET", f"/admin/stats?date={today}&includeTest=true", token=ADMIN)
         found = next((t for t in body.get("byTruck", []) if t.get("truckId") == truck), None)
+    default_view = call("GET", f"/admin/stats?date={today}", token=ADMIN)[1]
     check("T-15", "운영 통계(EventBridge → Firehose → S3 → Athena)", {
         "운영자 통계 조회 200": status == 200,
+        "기본 통계에는 시험 주문이 빠짐": not any(t.get("truckId") == truck for t in default_view.get("byTruck", [])),
         "이 트럭 매출 6000원 집계": bool(found) and found.get("revenue") == 6000 and found.get("orders") == 1,
         "시간대별 집계 있음": bool(body.get("byHour")),
     }, {"orderId": oid, "byTruck": body.get("byTruck"), "status": status})
