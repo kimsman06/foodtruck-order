@@ -50,10 +50,13 @@ class OrderSaga(Construct):
             task_timeout=sfn.Timeout.duration(Duration.seconds(payment_timeout_seconds)),
         )
         process_payment = invoke("ProcessPayment", self.pay_fn)
+        # PG 서버 오류·시간 초과는 잠시 뒤 다시 시도한다. 승인 요청에 멱등 키를 붙여 두 번 승인되지 않는다
+        process_payment.add_retry(errors=["PgUnavailable"], max_attempts=3, interval=Duration.seconds(2), backoff_rate=2)
         confirm = invoke("ConfirmOrder", confirm_fn)
 
         refund = invoke("RefundPayment", self.refund_fn)
-        refund.add_retry(errors=["RefundFailed"], max_attempts=3, interval=Duration.seconds(2), backoff_rate=2)
+        refund.add_retry(errors=["RefundFailed", "PgUnavailable"], max_attempts=3, interval=Duration.seconds(2),
+                         backoff_rate=2)
         to_manual_queue = tasks.SqsSendMessage(
             self, "SendToManualRefundQueue",
             queue=self.manual_refund_queue,

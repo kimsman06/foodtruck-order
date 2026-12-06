@@ -24,6 +24,7 @@ class OrderSagaStack(Stack):
         toss_client_key = self.node.try_get_context("tossClientKey") or ""
 
         data = Data(self, "Data")
+        CfnOutput(self, "InventoryTableName", value=data.inventory.table_name, description="scripts/seed.py가 트럭과 메뉴를 넣는다")
         functions = Functions(data.env)
         order_events = OrderEvents(self, "Events", orders=data.orders)
         saga = OrderSaga(self, "Saga", data=data, functions=functions, payment_timeout_seconds=payment_timeout_seconds)
