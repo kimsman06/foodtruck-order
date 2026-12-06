@@ -60,6 +60,9 @@ function freshState(): MockState {
 
 type Listener = (msg: WsMessage) => void
 
+/** 토스 customerKey 규칙: 22~255자, 영문·숫자·-_=.@ */
+const customerKeyOf = (sub: string) => 'ck_' + sub.padEnd(24, '0')
+
 class MockServer {
   private state: MockState
   private listeners = new Set<Listener>()
@@ -206,7 +209,7 @@ class MockServer {
       status: o.status,
       totalAmount: o.totalAmount,
       orderName: o.orderName ?? '',
-      customerKey: 'ck_' + u.sub.padEnd(24, '0'),
+      customerKey: customerKeyOf(u.sub),
     })
     // 같은 멱등 키로 다시 오면 이전 주문을 그대로 돌려준다.
     const dup = this.state.orders.find((o) => o.idempotencyKey === idempotencyKey && o.customerSub === u.sub)
@@ -266,7 +269,13 @@ class MockServer {
     const isOwner = u.groups.includes('owners') && u.truckId === o.truckId
     if (o.customerSub !== u.sub && !isOwner && !u.groups.includes('admins'))
       throw new MockHttpError(403, { code: 'FORBIDDEN', message: '권한이 없습니다.' })
-    return this.publicOrder(o)
+    const order = this.publicOrder(o)
+    // 계약: 주문한 고객에게만 customerKey와 paymentDeadline을 준다.
+    if (o.customerSub === u.sub) {
+      order.customerKey = customerKeyOf(u.sub)
+      if (o.paymentDeadline) order.paymentDeadline = o.paymentDeadline
+    }
+    return order
   }
 
   async listMyOrders(user: AuthUser | null): Promise<Order[]> {
@@ -280,7 +289,8 @@ class MockServer {
     const u = this.requireUser(user)
     const o = this.findOrder(orderId)
     if (o.customerSub !== u.sub) throw new MockHttpError(403, { code: 'FORBIDDEN', message: '권한이 없습니다.' })
-    if (o.status !== 'AWAITING_PAYMENT') return { orderId, status: o.status }
+    if (o.status !== 'AWAITING_PAYMENT')
+      throw new MockHttpError(409, { code: 'NOT_AWAITING_PAYMENT', status: o.status, message: '이미 처리된 주문입니다.' })
 
     if (report.result === 'fail') {
       // 토스 failUrl의 PAY_PROCESS_CANCELED는 고객이 결제창에서 취소한 경우다.

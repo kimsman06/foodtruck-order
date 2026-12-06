@@ -2,10 +2,11 @@
 // 금액은 서버가 준 totalAmount만 쓴다. StrictMode에서 effect가 두 번 돌아도 한 번만 그리도록 ref로 막는다.
 import { loadTossPayments, type TossPaymentsWidgets } from '@tosspayments/tosspayments-sdk'
 import { useEffect, useRef, useState } from 'react'
-import { getConfig } from '../../config'
+import { getConfig, isTossConfigured } from '../../config'
 import { won } from '../../lib/format'
 import { Button, ErrorBox, Spinner } from '../ui'
 import BottomBar from './BottomBar'
+import PaymentCountdown from './PaymentCountdown'
 
 interface Props {
   orderId: string
@@ -13,14 +14,17 @@ interface Props {
   totalAmount: number
   customerKey: string
   customerEmail?: string
+  deadline: number | null
 }
 
 function errorText(err: unknown): string {
+  // PC에서 결제창(iframe)을 닫으면 페이지 이동 없이 USER_CANCEL로 거절된다. 주문은 결제 대기 그대로다.
+  if (err && typeof err === 'object' && 'code' in err && err.code === 'USER_CANCEL') return '결제창을 닫았어요. 다시 결제하기를 누르면 이어서 결제할 수 있어요.'
   if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string' && err.message) return err.message
   return '결제창을 준비하지 못했습니다.'
 }
 
-export default function TossPaymentBox({ orderId, orderName, totalAmount, customerKey, customerEmail }: Props) {
+export default function TossPaymentBox({ orderId, orderName, totalAmount, customerKey, customerEmail, deadline }: Props) {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [agreed, setAgreed] = useState(true)
@@ -36,10 +40,7 @@ export default function TossPaymentBox({ orderId, orderName, totalAmount, custom
       started.current = true
       const init = async () => {
         const { tossClientKey } = getConfig()
-        if (!tossClientKey) {
-          setError('결제 설정(토스 클라이언트 키)이 비어 있어 결제창을 띄울 수 없습니다. 운영자에게 알려 주세요.')
-          return
-        }
+        if (!isTossConfigured()) return // 아래에서 '결제 설정 전' 안내를 보여 준다.
         try {
           const toss = await loadTossPayments(tossClientKey)
           const widgets = toss.widgets({ customerKey })
@@ -96,6 +97,21 @@ export default function TossPaymentBox({ orderId, orderName, totalAmount, custom
     }
   }
 
+  if (!isTossConfigured()) {
+    return (
+      <div className="rounded-2xl bg-amber-50 p-5 text-center ring-1 ring-amber-200">
+        <div className="text-4xl">🛠️</div>
+        <p className="mt-2 font-bold text-amber-900">아직 결제 설정 전이에요</p>
+        <p className="mt-1 text-sm text-amber-800">
+          지금은 결제를 받을 수 없습니다. 주문은 결제 대기 상태로 남아 있다가 제한 시간이 지나면 자동으로 취소됩니다.
+        </p>
+        <p className="mt-3 text-xs text-amber-700">
+          <PaymentCountdown deadline={deadline} />
+        </p>
+      </div>
+    )
+  }
+
   return (
     <div>
       {!ready && !error && (
@@ -114,7 +130,9 @@ export default function TossPaymentBox({ orderId, orderName, totalAmount, custom
           <ErrorBox message={error} />
         </div>
       )}
-      <p className="mt-3 text-center text-xs text-stone-500">결제 제한 시간이 지나면 주문이 자동으로 취소됩니다.</p>
+      <p className="mt-3 text-center text-xs text-stone-500">
+        <PaymentCountdown deadline={deadline} />
+      </p>
       <BottomBar>
         <Button block className="min-h-14 text-lg shadow-lg" disabled={!ready || !agreed} loading={requesting} onClick={pay}>
           {won(totalAmount)} 결제하기

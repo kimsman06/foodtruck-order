@@ -13,10 +13,10 @@ import MockPaymentBox from '../../components/customer/MockPaymentBox'
 import QtyStepper from '../../components/customer/QtyStepper'
 import TossPaymentBox from '../../components/customer/TossPaymentBox'
 import { Button, Card, EmptyState, ErrorBox, PageLoading, PageTitle, Spinner } from '../../components/ui'
-import { isMock } from '../../config'
+import { isMock, isTossConfigured } from '../../config'
 import { useOnReconnect, useRealtime } from '../../hooks'
 import { cancelReasonText, won } from '../../lib/format'
-import type { CancelReason, OrderItem, OrderStatus } from '../../types'
+import type { CancelReason, Order, OrderItem, OrderStatus } from '../../types'
 
 const POLL_MS = 1500
 const WAIT_LIMIT_MS = 20_000
@@ -85,6 +85,11 @@ export default function Checkout() {
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [soldOutId, setSoldOutId] = useState<string | null>(null)
+  // 결제 마감 시각(epoch ms). 주문을 다시 읽을 때마다 서버 값으로 갱신한다.
+  const [deadline, setDeadline] = useState<number | null>(null)
+  const noteOrder = (o: Order) => {
+    if (o.paymentDeadline) setDeadline(o.paymentDeadline)
+  }
 
   // 결제 이어 하기: 이미 있는 주문의 정보를 채운다.
   useEffect(() => {
@@ -100,8 +105,10 @@ export default function Checkout() {
           orderId: resumeId,
           totalAmount: order.totalAmount,
           orderName: mine?.orderName || order.orderName || orderNameOf(order.items),
-          customerKey: mine?.customerKey ?? null,
+          // 서버가 주문한 고객에게 customerKey를 준다(다른 탭·기기에서도 이어 할 수 있게). 없으면 이 탭의 기억.
+          customerKey: order.customerKey ?? mine?.customerKey ?? null,
         }
+        noteOrder(order)
         const needsPay = order.status === 'PENDING' || order.status === 'AWAITING_PAYMENT'
         if (needsPay && !info.customerKey && !isMock()) {
           setStage({ kind: 'noKey', orderId: resumeId })
@@ -130,7 +137,9 @@ export default function Checkout() {
       }
       try {
         const o = await api.getOrder(waitingId)
-        if (!stopped) setStage((s) => next(s, o.orderId, o.status, o.cancelReason))
+        if (stopped) return
+        noteOrder(o)
+        setStage((s) => next(s, o.orderId, o.status, o.cancelReason))
       } catch {
         // 다음 차례에 다시 읽는다.
       }
@@ -151,9 +160,20 @@ export default function Checkout() {
     if (!id) return
     api
       .getOrder(id)
-      .then((o) => setStage((s) => next(s, o.orderId, o.status, o.cancelReason)))
+      .then((o) => {
+        noteOrder(o)
+        setStage((s) => next(s, o.orderId, o.status, o.cancelReason))
+      })
       .catch(() => {})
   })
+
+  // 결제 단계에 들어왔는데 마감 시각을 아직 모르면(실시간 알림으로 넘어온 경우) 한 번 읽는다.
+  const payingId = stage.kind === 'pay' ? stage.info.orderId : null
+  useEffect(() => {
+    if (!payingId || deadline) return
+    api.getOrder(payingId).then(noteOrder).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payingId])
 
   // 끝난 주문은 기억에서 지운다. 이미 결제된 주문이면 상태 화면으로.
   useEffect(() => {
@@ -367,8 +387,10 @@ export default function Checkout() {
       )}
 
       {stage.kind === 'pay' &&
-        (isMock() ? (
-          <MockPaymentBox key={info.orderId} orderId={info.orderId} totalAmount={info.totalAmount} />
+        // 모의 모드라도 토스 클라이언트 키(test_/live_)가 있으면(로컬 확인용) 실제 위젯을 띄운다.
+        // 실제 모드에서 키가 "UNSET"이면 TossPaymentBox가 '결제 설정 전' 안내를 보여 준다.
+        (isMock() && !isTossConfigured() ? (
+          <MockPaymentBox key={info.orderId} orderId={info.orderId} totalAmount={info.totalAmount} deadline={deadline} />
         ) : info.customerKey ? (
           <TossPaymentBox
             key={info.orderId}
@@ -377,6 +399,7 @@ export default function Checkout() {
             totalAmount={info.totalAmount}
             customerKey={info.customerKey}
             customerEmail={user?.email}
+            deadline={deadline}
           />
         ) : (
           <ErrorBox message="결제 정보(고객 키)가 없어 결제를 이어 할 수 없습니다. 다시 주문해 주세요." />

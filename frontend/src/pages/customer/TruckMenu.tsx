@@ -1,4 +1,4 @@
-// 트럭 메뉴와 장바구니 담기. 품절(soldOut 또는 재고 0)은 담을 수 없고, MENU_STOCK 실시간 메시지로 재고를 반영한다.
+// 트럭 메뉴와 장바구니 담기. 품절(soldOut 또는 재고 0)은 담을 수 없고, 10초마다 다시 읽어 재고를 반영한다(MENU_STOCK은 보조).
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../../api'
@@ -13,6 +13,8 @@ import type { Menu, Truck } from '../../types'
 
 const LOW_STOCK = 5
 
+
+const MENU_REFRESH_MS = 10_000
 export default function TruckMenu() {
   const { truckId = '' } = useParams()
   const { cart, totalQty, displayTotal, add, clear } = useCart()
@@ -36,6 +38,15 @@ export default function TruckMenu() {
 
   useEffect(() => {
     load()
+  }, [load])
+
+  // 계약: 재고는 MENU_STOCK에 기대지 않고, 화면이 열려 있는 동안 10초마다 다시 읽는다(로그인 안 한 손님 포함).
+  // 탭이 숨겨져 있으면 건너뛴다.
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') load()
+    }, MENU_REFRESH_MS)
+    return () => clearInterval(t)
   }, [load])
 
   useRealtime((m) => {

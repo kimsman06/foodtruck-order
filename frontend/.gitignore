@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# 로컬 확인용 설정(토스 테스트 키 등). 커밋하지 않는다.
+public/config.local.json

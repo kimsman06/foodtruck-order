@@ -58,6 +58,10 @@ export interface Order {
   cancelReason?: CancelReason
   orderName?: string
   truckName?: string
+  /** 주문한 고객에게만 온다(결제 이어 하기용). */
+  customerKey?: string
+  /** 결제 마감 시각(epoch ms). 주문한 고객에게만, 결제 대기에 들어간 뒤에 온다. */
+  paymentDeadline?: number
 }
 
 export interface CreateOrderRequest {
