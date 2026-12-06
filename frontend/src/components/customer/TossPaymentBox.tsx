@@ -2,6 +2,7 @@
 // 금액은 서버가 준 totalAmount만 쓴다. StrictMode에서 effect가 두 번 돌아도 한 번만 그리도록 ref로 막는다.
 import { loadTossPayments, type TossPaymentsWidgets } from '@tosspayments/tosspayments-sdk'
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { getConfig, isTossConfigured } from '../../config'
 import { won } from '../../lib/format'
 import { Button, ErrorBox, Spinner } from '../ui'
@@ -18,8 +19,6 @@ interface Props {
 }
 
 function errorText(err: unknown): string {
-  // PC에서 결제창(iframe)을 닫으면 페이지 이동 없이 USER_CANCEL로 거절된다. 주문은 결제 대기 그대로다.
-  if (err && typeof err === 'object' && 'code' in err && err.code === 'USER_CANCEL') return '결제창을 닫았어요. 다시 결제하기를 누르면 이어서 결제할 수 있어요.'
   if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string' && err.message) return err.message
   return '결제창을 준비하지 못했습니다.'
 }
@@ -33,6 +32,7 @@ export default function TossPaymentBox({ orderId, orderName, totalAmount, custom
   const destroyRef = useRef<(() => void) | null>(null)
   const started = useRef(false)
   const alive = useRef(false)
+  const navigate = useNavigate()
 
   useEffect(() => {
     alive.current = true
@@ -92,6 +92,14 @@ export default function TossPaymentBox({ orderId, orderName, totalAmount, custom
       })
       // Redirect 방식이라 보통 여기까지 오지 않고 페이지가 넘어간다.
     } catch (err) {
+      // PC에서는 결제창이 iframe으로 떠서, 닫아도 failUrl로 가지 않고 USER_CANCEL로 거절된다.
+      // 휴대폰(결제창이 페이지 이동)과 똑같이 취소로 처리되도록 failUrl 화면으로 직접 보낸다.
+      // 그러면 서버에 PAY_PROCESS_CANCELED가 전달돼 주문이 PAYMENT_CANCELED로 정리된다.
+      if (err && typeof err === 'object' && 'code' in err && err.code === 'USER_CANCEL') {
+        const q = new URLSearchParams({ code: 'PAY_PROCESS_CANCELED', message: '결제창을 닫았습니다.', orderId })
+        navigate(`/pay/fail?${q}`, { replace: true })
+        return
+      }
       setError(errorText(err))
       setRequesting(false)
     }
