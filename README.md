@@ -2,9 +2,15 @@
 
 대학 축제의 푸드트럭 주문과 실시간 픽업을 처리하는 서버리스·이벤트 기반 웹 서비스다. 고객은 트럭의 QR 코드로 들어와 주문하고 토스페이먼츠 결제위젯으로 결제한다. 결제와 재고는 AWS Step Functions Saga로 묶어 일관성을 지키고, 주문 상태가 바뀌면 이벤트로 퍼져 사업자 보드, 고객 화면, 운영 통계에 반영된다.
 
-- 리전: 서울(`ap-northeast-2`), WAF만 `us-east-1`
+- 리전: 서울(`ap-northeast-2`). CloudFront용 WAF(`us-east-1`)는 부하 검증 뒤 비용 때문에 내렸고 `-c enableWaf=true`로 다시 켠다
 - 인프라: AWS CDK(Python) 한 앱, 스택 하나(`FoodtruckOrderSaga`)로 전체 배포
 - 백엔드: Lambda(Python 3.13, ARM64) / 프론트엔드: Vite + React + TypeScript(모바일 우선)
+
+## 시연 영상
+
+고객 메뉴, 사업자 보드, 운영자 실시간 현황, CloudWatch 대시보드가 부하 시나리오 L-1~L-5 동안 실시간으로 따라가는 장면(2분 14초, 1080p).
+
+https://github.com/user-attachments/assets/4498b2f6-29a4-41c5-8175-62577da204b9
 
 ## 최종 구성도
 
@@ -192,9 +198,3 @@ cd infra && npx cdk destroy --all
 | 결제 대기 5분 | 기본 10분, 주문마다 지정 가능 | 휴대폰 카드 앱 인증까지 고려. 검증 스크립트는 주문별 60초 |
 | 실시간 알림 | WebSocket 전송 + `Notifications` 테이블 기록 | 이벤트가 두 번 전달돼도 기록을 먼저 확인해 한 번만 보내고, 검증에서 상태별 알림 횟수를 확인 |
 | 결제 | 토스페이먼츠 결제위젯 테스트 키로 실제 승인·취소 API 호출. 자동 검증과 부하 시험은 모의 PG | 실결제 없이 전체 흐름 확인, 부하 시험이 외부 PG를 부르지 않게 함 |
-
-## 시연 영상
-
-고객 메뉴, 사업자 보드, 운영자 실시간 현황, CloudWatch 대시보드가 부하 시나리오 L-1~L-5 동안 실시간으로 따라가는 장면(2분 14초, 1080p).
-
-https://github.com/user-attachments/assets/4498b2f6-29a4-41c5-8175-62577da204b9
