@@ -30,7 +30,7 @@ class OrderSagaStack(Stack):
         saga = OrderSaga(self, "Saga", data=data, functions=functions, payment_timeout_seconds=payment_timeout_seconds)
 
         # ── auth / api ──
-        auth = Auth(self, "Auth")
+        auth = Auth(self, "Auth", functions=functions)
 
         # ── payments ──
         Payments(self, "Payments", payment_functions=[saga.pay_fn, saga.refund_fn])
