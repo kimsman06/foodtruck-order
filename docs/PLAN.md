@@ -93,6 +93,11 @@ WebSocket은 API Gateway WebSocket API 주소(`wss://...`)로 직접 연결한�
 | `CONFIRM_FAILED` | 결제 후 주문 확정 실패(환불됨) |
 | `UNKNOWN` | 그 밖의 오류 |
 
+- 결제 대기가 아닌 주문에 `POST /api/orders/{orderId}/payment`를 다시 보내면 `409 {"code":"NOT_AWAITING_PAYMENT","status":"<현재 상태>"}`. 프론트엔드는 '이미 처리됨'으로 보고 상태 화면으로 넘긴다.
+- `GET /api/orders/{orderId}`는 **주문한 고객에게만** `customerKey`와 `paymentDeadline`(epoch ms, 결제 대기에 들어갈 때 저장)을 함께 준다. 다른 탭이나 기기에서 결제를 이어 할 때 쓴다. 사업자 응답에는 넣지 않는다.
+- 메뉴 화면 재고 갱신은 WebSocket `MENU_STOCK`에 기대지 않는다. 로그인하지 않은 손님도 보도록, 메뉴 화면이 열려 있는 동안 `GET /api/trucks/{truckId}/menus`를 10초마다 다시 읽는다(CloudFront 5초 캐시). `MENU_STOCK`은 로그인한 연결에만 보내는 보조 수단이다.
+- 토스 키: **결제위젯 연동 키** 한 쌍(`test_gck_...` 클라이언트 키, `test_gsk_...` 시크릿 키)을 쓴다. 사용자가 `scripts/set-toss-secret.sh`를 직접 실행해 시크릿 키는 Secrets Manager `foodtruck/toss-secret-key`에, 클라이언트 키는 SSM 파라미터 `/foodtruck/toss-client-key`에 넣는다. 배포 때 `config.json`의 `tossClientKey`를 SSM 값으로 채운다.
+
 ### 주문 상태
 
 `PENDING`(접수) → `AWAITING_PAYMENT`(결제 대기) → `CONFIRMED`(결제 완료) → `COOKING` → `READY`(픽업 가능) → `COMPLETED`. 실패나 시간 초과는 `CANCELLED`(`cancelReason` 포함).
