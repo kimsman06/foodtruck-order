@@ -1,24 +1,33 @@
 """[담당: analytics/observability 에이전트] CloudWatch 경보와 대시보드.
 
-무료 한도 안에서 운영한다: 경보 지표 10개(표준 해상도), 대시보드 3개(지표 50개까지). 지표 수학 경보는 들어가는
+무료 한도 안에서 운영한다: 경보 지표 10개(표준 해상도), 대시보드 3개(지표 50개까지). 대시보드는 2개다
+(운영용 1개, 부하 시연 녹화용 FoodtruckLoadDemo 1개). 시연 대시보드는 경보를 더하지 않는다. 지표 수학 경보는 들어가는
 지표 수만큼 경보 지표로 센다. 지금 경보 지표는 9개다(대기열 4, API 1, Saga 실행 시간 초과 1, 보상 함수 오류 2, Firehose 1).
 
 resources 키(order_saga_stack.py의 observability 블록이 넘긴다):
   state_machine, manual_refund_queue, notify_failure_queue, notify_rule_dlq, rest_api, distribution,
-  analytics_rule_dlq, delivery_stream, function_groups({이름: 구성 요소}) — 없으면 그 경보·위젯만 건너뛴다.
+  analytics_rule_dlq, delivery_stream, function_groups({이름: 구성 요소}),
+  web_acl_arn(us-east-1 CloudFront 웹 ACL, 리전 간 참조 값) — 없으면 그 경보·위젯만 건너뛴다.
 """
 from aws_cdk import (
-    Duration, Stack,
+    Duration, Fn, Stack,
     aws_cloudwatch as cw, aws_cloudwatch_actions as cw_actions, aws_lambda as _lambda, aws_sns as sns,
     aws_sns_subscriptions as subs,
 )
 from constructs import Construct
+
+from ..waf_stack import RATE_RULE_NAME
 
 FIVE_MIN = Duration.minutes(5)
 
 # Saga의 보상 함수. 업무상 실패(품절·결제 거절·장애 주입)를 오류로 던지지 않고 "할 일이 없으면 지나가는" 함수라
 # 이 함수들의 Lambda 오류는 곧 진짜 장애다(saga.py의 construct ID)
 COMPENSATION_FN_IDS = ("ReleaseInventoryFn", "CancelOrderFn")
+
+# 부하 시연 대시보드에서 함수별로 볼 핵심 함수(construct ID → 표시 이름). 주문 접수, Saga 결제, 실시간 알림
+DEMO_FN_IDS = {"CreateOrderFn": "주문 생성", "ProcessPaymentFn": "결제 처리", "NotifyFn": "실시간 알림"}
+ONE_MIN = Duration.minutes(1)
+LOAD_DEMO_DASHBOARD = "FoodtruckLoadDemo"
 
 
 def _functions_under(scope: Construct) -> list[_lambda.Function]:
@@ -154,6 +163,110 @@ class Observability(Construct):
         if row:
             dash.add_widgets(*row)
         self.dashboard = dash
+
+        self.load_demo_dashboard = self._load_demo_dashboard(api_dims, state_machine, r("function_groups") or {},
+                                                             r("web_acl_arn"))
+
+    def _load_demo_dashboard(self, api_dims: dict | None, state_machine, function_groups: dict,
+                             web_acl_arn: str | None) -> cw.Dashboard:
+        """부하 시연(L-3, L-5) 녹화용 대시보드. 큰 위젯 몇 개, 1분 간격, 기본 최근 30분."""
+        dash = cw.Dashboard(self, "LoadDemoDashboard", dashboard_name=LOAD_DEMO_DASHBOARD,
+                            default_interval=Duration.minutes(30))
+
+        # 핵심 함수: 구성 요소 아래에서 construct ID로 찾는다(새 함수가 생겨도 이 목록만 고치면 된다)
+        found = {f.node.id: f for group in function_groups.values() for f in _functions_under(group)
+                 if f.node.id in DEMO_FN_IDS}
+        demo_fns = [(label, found[fid]) for fid, label in DEMO_FN_IDS.items() if fid in found]
+
+        # CloudFront용 웹 ACL 지표는 us-east-1에 있고 차원은 WebACL(웹 ACL 이름) + Rule 두 개다(Region 차원 없음).
+        # 웹 ACL 이름은 CloudFormation이 붙여서 고정 문자열이 아니므로, 이미 받는 ARN
+        # (arn:aws:wafv2:us-east-1:<계정>:global/webacl/<이름>/<ID>)에서 잘라 쓴다. 리전 간 참조가 새로 생기지 않는다
+        waf = None
+        if web_acl_arn:
+            acl_name = Fn.select(2, Fn.split("/", web_acl_arn))
+
+            def waf(name: str, rule: str, label: str) -> cw.Metric:
+                return cw.Metric(namespace="AWS/WAFV2", metric_name=name, dimensions_map={"WebACL": acl_name, "Rule": rule},
+                                 statistic="Sum", period=ONE_MIN, region="us-east-1", label=label)
+
+        def api(name: str, statistic: str, label: str) -> cw.Metric:
+            return cw.Metric(namespace="AWS/ApiGateway", metric_name=name, dimensions_map=api_dims,
+                             statistic=statistic, period=ONE_MIN, label=label)
+
+        def lam(name: str, statistic: str, label: str) -> cw.Metric:
+            # 차원 없는 Lambda 지표 = 이 리전 계정 전체 합계
+            return cw.Metric(namespace="AWS/Lambda", metric_name=name, statistic=statistic, period=ONE_MIN, label=label)
+
+        dash.add_widgets(cw.TextWidget(width=24, height=5, markdown="\n".join([
+            "# 부하 시연 대시보드 (1분 간격, 최근 30분 · 오른쪽 위 새로 고침을 10초로)",
+            "",
+            "| 줄 | 보여 주는 것 |",
+            "|---|---|",
+            "| 1 숫자 | 보이는 구간 전체 합계: API 요청, 4XX(429 포함), 5XX, 주문 확정, Saga 실패, WAF 속도 규칙 차단 |",
+            "| 2 API | 분당 요청 수 · 지연 p50/p99(Latency는 API Gateway 전체, IntegrationLatency는 Lambda 구간) · 4XX/5XX |",
+            "| 3 Lambda | 동시 실행(계정 전체와 주문 생성·결제 처리·실시간 알림) · 스로틀과 오류 |",
+            "| 4 Saga · WAF | Saga 시작/성공/실패/시간 초과 · WAF 허용/차단(us-east-1, CloudFront 웹 ACL) |",
+            "",
+            "**429:** REST API에는 429만 세는 지표가 없다. 스로틀(초당 50, 버스트 100) 429는 **4XX에 들어간다**. "
+            "API 접근 로그를 켜지 않았고 CloudFront 추가 지표(유료)에도 429 항목은 없어, 정확한 429 건수는 부하 도구 결과 JSON으로 본다. "
+            "429가 아주 많으면 API Gateway가 지표를 덜 남길 수 있다. **WAF 차단은 403**이고 API Gateway까지 가지 않아 4XX에 안 잡힌다. "
+            "**Saga 실패**에는 품절·결제 취소·결제 시간 초과로 끝난 정상 취소가 들어간다(장애는 시간 초과·5XX·Lambda 오류로 본다).",
+        ])))
+
+        # ── 1. 구간 합계(큰 숫자) ──
+        totals = []
+        if api_dims:
+            totals += [api("Count", "Sum", "API 요청"), api("4XXError", "Sum", "4XX(429 포함)"),
+                       api("5XXError", "Sum", "5XX")]
+        if state_machine is not None:
+            totals += [state_machine.metric_succeeded(period=ONE_MIN, statistic="Sum", label="주문 확정(Saga 성공)"),
+                       state_machine.metric_failed(period=ONE_MIN, statistic="Sum", label="Saga 실패(취소 포함)")]
+        if waf:
+            totals.append(waf("BlockedRequests", RATE_RULE_NAME, "WAF 속도 규칙 차단"))
+        if totals:
+            dash.add_widgets(cw.SingleValueWidget(title="보이는 구간 합계", width=24, height=4, metrics=totals,
+                                                  set_period_to_time_range=True, full_precision=True))
+
+        # ── 2. API ──
+        if api_dims:
+            dash.add_widgets(
+                cw.GraphWidget(title="API 요청 수(분당)", width=8, height=8, left=[api("Count", "Sum", "요청")]),
+                cw.GraphWidget(title="API 지연(ms)", width=8, height=8, left=[
+                    api("Latency", "p50", "전체 p50"), api("Latency", "p99", "전체 p99"),
+                    api("IntegrationLatency", "p99", "Lambda 구간 p99")]),
+                cw.GraphWidget(title="API 오류(분당) · 429는 4XX에 포함", width=8, height=8, left=[
+                    api("4XXError", "Sum", "4XX(429 포함)"), api("5XXError", "Sum", "5XX")]),
+            )
+
+        # ── 3. Lambda ──
+        dash.add_widgets(
+            cw.GraphWidget(title="Lambda 동시 실행(1분 최대)", width=12, height=8, left=[
+                lam("ConcurrentExecutions", "Maximum", "계정 전체"),
+                *[f.metric("ConcurrentExecutions", period=ONE_MIN, statistic="Maximum", label=n) for n, f in demo_fns]]),
+            cw.GraphWidget(title="Lambda 스로틀 · 오류(분당)", width=12, height=8, left=[
+                lam("Throttles", "Sum", "스로틀(계정 전체)"), lam("Errors", "Sum", "오류(계정 전체)"),
+                *[f.metric_errors(period=ONE_MIN, statistic="Sum", label=f"오류: {n}") for n, f in demo_fns]]),
+        )
+
+        # ── 4. Saga · WAF ──
+        row: list[cw.IWidget] = []
+        if state_machine is not None:
+            row.append(cw.GraphWidget(title="주문 Saga(분당) · 실패에는 정상 취소 포함", width=12, height=8, left=[
+                state_machine.metric_started(period=ONE_MIN, statistic="Sum", label="시작"),
+                state_machine.metric_succeeded(period=ONE_MIN, statistic="Sum", label="성공(확정)"),
+                state_machine.metric_failed(period=ONE_MIN, statistic="Sum", label="실패(품절·결제 취소 포함)"),
+                state_machine.metric_timed_out(period=ONE_MIN, statistic="Sum", label="시간 초과"),
+            ]))
+        if waf:
+            # Rule=ALL은 웹 ACL 전체, Rule=ApiRateLimit은 속도 기반 규칙(L-5)만. 0인 구간은 지표가 없어 선이 끊긴다
+            row.append(cw.GraphWidget(title="WAF 허용 · 차단(분당, us-east-1)", width=12, height=8, region="us-east-1", left=[
+                waf("AllowedRequests", "ALL", "허용(전체)"),
+                waf("BlockedRequests", "ALL", "차단(전체)"),
+                waf("BlockedRequests", RATE_RULE_NAME, "차단: IP당 속도 규칙"),
+            ]))
+        if row:
+            dash.add_widgets(*row)
+        return dash
 
     @staticmethod
     def _api_metric(dims: dict, name: str, statistic: str) -> cw.Metric:

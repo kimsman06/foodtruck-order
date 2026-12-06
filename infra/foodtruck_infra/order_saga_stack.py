@@ -66,6 +66,8 @@ class OrderSagaStack(Stack):
             "delivery_stream": analytics.delivery_stream,
             # 구성 요소 아래의 Lambda 함수는 Observability가 찾아 쓴다(보상 함수 오류 경보)
             "function_groups": {"saga": saga, "api": api, "realtime": realtime, "analytics": analytics},
+            # 부하 시연 대시보드의 WAF 위젯(us-east-1 지표). 이미 받는 ARN에서 이름을 잘라 써서 리전 간 참조가 늘지 않는다
+            "web_acl_arn": web_acl_arn,
         })
 
         CfnOutput(self, "CloudFrontUrl", value=hosting.url)
