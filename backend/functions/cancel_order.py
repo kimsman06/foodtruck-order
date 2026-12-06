@@ -11,9 +11,10 @@ def handler(event, _ctx):
         ORDERS.update_item(
             Key=order_key(event["orderId"]),
             UpdateExpression="SET #st = :c, stage = :done, cancelReason = :r REMOVE taskToken",
-            ConditionExpression="#st = :p",
+            ConditionExpression="#st IN (:p, :w)",
             ExpressionAttributeNames={"#st": "status"},
-            ExpressionAttributeValues={":c": "CANCELLED", ":p": "PENDING", ":done": "DONE", ":r": reason},
+            ExpressionAttributeValues={":c": "CANCELLED", ":p": "PENDING", ":w": "AWAITING_PAYMENT", ":done": "DONE",
+                                       ":r": reason},
         )
     except ClientError as err:
         if not is_conditional_failure(err):
