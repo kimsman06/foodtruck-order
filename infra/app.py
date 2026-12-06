@@ -12,7 +12,7 @@ account = os.environ.get("CDK_DEFAULT_ACCOUNT")
 
 
 def _flag(name: str, default: bool) -> bool:
-    # -c waf=false 처럼 문자열로 들어오므로 문자열도 해석한다
+    # -c enableWaf=true 처럼 문자열로 들어오므로 문자열도 해석한다
     value = app.node.try_get_context(name)
     if value is None:
         return default
@@ -20,8 +20,10 @@ def _flag(name: str, default: bool) -> bool:
 
 
 web_acl_arn = None
-if _flag("waf", True):
-    # CloudFront용 웹 ACL은 us-east-1에만 만들 수 있다. -c waf=false로 끄면 이 스택을 만들지 않는다
+# WAF(웹 ACL 월 약 5달러 + 규칙당 1달러)는 부하 시연(L-5)으로 검증한 뒤 비용 때문에 기본으로 끈다.
+# 다시 켜려면 -c enableWaf=true 로 배포한다(us-east-1에 FoodtruckOrderWaf 스택이 생기고 CloudFront에 붙는다)
+if _flag("enableWaf", False):
+    # CloudFront용 웹 ACL은 us-east-1에만 만들 수 있다
     waf = WafStack(
         app, "FoodtruckOrderWaf",
         env=cdk.Environment(account=account, region="us-east-1"),
@@ -36,7 +38,7 @@ OrderSagaStack(
     env=cdk.Environment(account=account, region="ap-northeast-2"),
     # us-east-1의 웹 ACL ARN을 받기 위해 켠다(SSM 파라미터와 커스텀 리소스로 리전 간 값을 넘긴다)
     cross_region_references=True,
-    # 검증 시간을 줄이기 위해 결제 대기 시간을 60초로 둔다. 운영 설계값은 300초(5분)다
+    # 결제 대기 기본 시간(초). 휴대폰 카드앱 인증까지 고려해 10분이다. 검증 스크립트는 주문별로 줄인다
     payment_timeout_seconds=int(app.node.try_get_context("paymentTimeoutSeconds") or 600),
     web_acl_arn=web_acl_arn,
 )

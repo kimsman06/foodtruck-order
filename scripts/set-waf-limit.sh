@@ -52,7 +52,7 @@ echo "WAF 스택만 배포한다: wafRateLimit=${LIMIT}"
 cd "$ROOT/infra"
 # --exclusively: 이 스택만 배포한다. 프로필(cloud-class)은 cdk.json이 정한다
 JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION=1 \
-  npx cdk deploy "$STACK" --exclusively -c wafRateLimit="$LIMIT" --require-approval never 2>&1 | mask
+  npx cdk deploy "$STACK" --exclusively -c enableWaf=true -c wafRateLimit="$LIMIT" --require-approval never 2>&1 | mask
 
 if after="$(current_limit 2>&1)"; then :; else after="(읽기 실패) ${after}"; fi
 echo "변경 후 ${RULE} 한도 / 평가 구간(초): $(mask <<<"$after")"
