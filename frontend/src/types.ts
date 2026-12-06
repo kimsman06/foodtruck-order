@@ -52,7 +52,8 @@ export interface Order {
   items: OrderItem[]
   totalAmount: number
   status: OrderStatus
-  createdAt: string
+  /** 실제 백엔드는 epoch ms 숫자로 준다. ISO 문자열도 받는다. */
+  createdAt: number | string
   /** CONFIRMED가 될 때 정해진다. 그 전에는 없다. */
   pickupNumber?: number | string
   cancelReason?: CancelReason
