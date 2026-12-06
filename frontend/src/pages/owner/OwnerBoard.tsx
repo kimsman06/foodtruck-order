@@ -9,7 +9,7 @@ import type { NextStatus } from '../../components/owner/orderActions'
 import { Button, EmptyState, ErrorBox, MockPanel, PageLoading, PageTitle } from '../../components/ui'
 import { isMock } from '../../config'
 import { useConnectionState, useOnReconnect, useRealtime } from '../../hooks'
-import { won } from '../../lib/format'
+import { won, toMs } from '../../lib/format'
 import type { Order, OrderStatus, WsMessage } from '../../types'
 
 type BoardStatus = 'CONFIRMED' | 'COOKING' | 'READY'
@@ -32,10 +32,10 @@ interface Banner {
   pickupNumber: Order['pickupNumber']
 }
 
-const time = (o: Order) => new Date(o.createdAt).getTime()
+const time = (o: Order) => toMs(o.createdAt)
 
-function isToday(iso: string): boolean {
-  const d = new Date(iso)
+function isToday(t: number | string): boolean {
+  const d = new Date(toMs(t))
   const n = new Date()
   return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()
 }

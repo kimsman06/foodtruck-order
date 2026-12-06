@@ -40,13 +40,18 @@ export function cancelReasonText(reason?: string | null): string {
   return CANCEL_REASON_TEXT[reason as CancelReason] ?? `주문이 취소되었습니다. (${reason})`
 }
 
-export function timeText(iso: string): string {
-  const d = new Date(iso)
+/** 시각 값(epoch ms 또는 ISO 문자열)을 ms로 바꾼다. */
+export function toMs(t: number | string): number {
+  return typeof t === 'number' ? t : new Date(t).getTime()
+}
+
+export function timeText(iso: number | string): string {
+  const d = new Date(toMs(iso))
   return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
 }
 
-export function dateTimeText(iso: string): string {
-  const d = new Date(iso)
+export function dateTimeText(iso: number | string): string {
+  const d = new Date(toMs(iso))
   return d.toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 

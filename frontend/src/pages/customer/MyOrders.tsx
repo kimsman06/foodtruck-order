@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../../api'
 import { EmptyState, ErrorBox, PageLoading, PageTitle, StatusBadge } from '../../components/ui'
 import { useOnReconnect, useRealtime } from '../../hooks'
-import { dateTimeText, won } from '../../lib/format'
+import { dateTimeText, won, toMs } from '../../lib/format'
 import type { Order, OrderStatus } from '../../types'
 
 const DONE: OrderStatus[] = ['COMPLETED', 'CANCELLED']
@@ -62,7 +62,7 @@ export default function MyOrders() {
     api
       .listMyOrders()
       .then((list) => {
-        setOrders([...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+        setOrders([...list].sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)))
         setError(null)
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : '주문 목록을 불러오지 못했습니다.'))

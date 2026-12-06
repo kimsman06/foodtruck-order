@@ -15,7 +15,14 @@ import type {
   Truck,
   WsMessage,
 } from '../types'
+import { toMs } from '../lib/format'
 import { SEED_MENUS, SEED_TRUCKS } from './seed'
+
+function ymdOf(t: number | string): string {
+  const d = new Date(toMs(t))
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
 
 export const MOCK_PAYMENT_TIMEOUT_MS = 3 * 60 * 1000
 
@@ -243,7 +250,7 @@ class MockServer {
       totalAmount,
       orderName,
       status: 'PENDING',
-      createdAt: new Date().toISOString(),
+      createdAt: Date.now(),
       customerSub: u.sub,
       idempotencyKey,
     }
@@ -366,8 +373,8 @@ class MockServer {
       }
     }
     for (const o of this.state.orders) {
-      if (!o.createdAt.startsWith(date) || !['CONFIRMED', 'COOKING', 'READY', 'COMPLETED'].includes(o.status)) continue
-      const h = new Date(o.createdAt).getHours()
+      if (ymdOf(o.createdAt) !== date || !['CONFIRMED', 'COOKING', 'READY', 'COMPLETED'].includes(o.status)) continue
+      const h = new Date(toMs(o.createdAt)).getHours()
       const bt = byTruck.get(o.truckId)
       if (bt) {
         bt.orders += 1
@@ -407,7 +414,7 @@ class MockServer {
       totalAmount: items.reduce((s, it) => s + it.unitPrice * it.qty, 0),
       orderName: items[0].name + (items.length > 1 ? ` 외 ${items.length - 1}건` : ''),
       status: 'AWAITING_PAYMENT',
-      createdAt: new Date().toISOString(),
+      createdAt: Date.now(),
       customerSub: 'mock-guest',
       idempotencyKey: randomId(16),
     }

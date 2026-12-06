@@ -1,6 +1,6 @@
 // 사업자 보드의 주문 카드 한 장.
 import { Spinner } from '../ui'
-import { timeText, won } from '../../lib/format'
+import { timeText, won, toMs } from '../../lib/format'
 import type { Order, OrderStatus } from '../../types'
 import { NEXT_ACTION, type NextStatus } from './orderActions'
 
@@ -10,8 +10,8 @@ const ACCENT: Partial<Record<OrderStatus, string>> = {
   READY: 'border-emerald-500',
 }
 
-function elapsedText(iso: string, now: number): string {
-  const min = Math.floor((now - new Date(iso).getTime()) / 60000)
+function elapsedText(t: number | string, now: number): string {
+  const min = Math.floor((now - toMs(t)) / 60000)
   if (!Number.isFinite(min) || min < 1) return '방금'
   if (min < 60) return `${min}분 경과`
   return `${Math.floor(min / 60)}시간 ${min % 60}분 경과`
@@ -29,7 +29,7 @@ interface Props {
 
 export function OrderCard({ order, now, flash, pending, error, onAdvance, onDismissError }: Props) {
   const action = NEXT_ACTION[order.status]
-  const late = now - new Date(order.createdAt).getTime() > 15 * 60000
+  const late = now - toMs(order.createdAt) > 15 * 60000
   return (
     <article
       className={`rounded-2xl border-l-8 bg-white p-4 shadow-sm ring-1 ring-stone-200 ${ACCENT[order.status] ?? 'border-stone-300'} ${flash ? 'animate-flash-new' : ''}`}
