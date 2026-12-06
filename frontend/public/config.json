@@ -1,0 +1,9 @@
+{
+  "region": "ap-northeast-2",
+  "apiBase": "/api",
+  "wsUrl": "",
+  "userPoolId": "",
+  "userPoolClientId": "",
+  "tossClientKey": "",
+  "mock": true
+}
