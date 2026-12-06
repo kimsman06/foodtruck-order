@@ -28,13 +28,23 @@ export interface Menu {
   imageUrl?: string | null
 }
 
+/** 주문 시점의 이름과 가격(PLAN '응답 세부 규칙'). 메뉴가 나중에 바뀌어도 그대로다. */
 export interface OrderItem {
   menuId: string
+  name: string
   qty: number
-  // 서버가 함께 내려주면 쓴다(계약에 명시되지 않음).
-  name?: string
-  price?: number
+  unitPrice: number
 }
+
+export type CancelReason =
+  | 'SOLD_OUT'
+  | 'PAYMENT_TIMEOUT'
+  | 'PAYMENT_FAILED'
+  | 'PAYMENT_CANCELED'
+  | 'AMOUNT_MISMATCH'
+  | 'CONFIRM_FAILED'
+  | 'UNKNOWN'
+
 
 export interface Order {
   orderId: string
@@ -43,8 +53,9 @@ export interface Order {
   totalAmount: number
   status: OrderStatus
   createdAt: string
-  pickupNumber?: number | string | null
-  cancelReason?: string | null
+  /** CONFIRMED가 될 때 정해진다. 그 전에는 없다. */
+  pickupNumber?: number | string
+  cancelReason?: CancelReason
   orderName?: string
   truckName?: string
 }
@@ -85,8 +96,8 @@ export type WsMessage =
       orderId: string
       truckId: string
       status: OrderStatus
-      pickupNumber?: number | string | null
-      cancelReason?: string | null
+      pickupNumber?: number | string
+      cancelReason?: CancelReason
       at: string
     }
   | { type: 'NEW_ORDER'; order: Order }

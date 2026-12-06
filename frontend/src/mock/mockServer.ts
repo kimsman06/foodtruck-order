@@ -4,6 +4,7 @@
 import type { AuthUser } from '../auth'
 import type {
   AdminStats,
+  CancelReason,
   CreateOrderRequest,
   CreateOrderResponse,
   Menu,
@@ -115,13 +116,13 @@ class MockServer {
       orderId: o.orderId,
       truckId: o.truckId,
       status: o.status,
-      pickupNumber: o.pickupNumber ?? null,
-      cancelReason: o.cancelReason ?? null,
+      ...(o.pickupNumber != null ? { pickupNumber: o.pickupNumber } : {}),
+      ...(o.cancelReason ? { cancelReason: o.cancelReason } : {}),
       at: new Date().toISOString(),
     }
   }
 
-  private setStatus(o: StoredOrder, status: OrderStatus, cancelReason?: string) {
+  private setStatus(o: StoredOrder, status: OrderStatus, cancelReason?: CancelReason) {
     o.status = status
     if (cancelReason) o.cancelReason = cancelReason
     if (status === 'CONFIRMED' && o.pickupNumber == null) {
@@ -225,9 +226,9 @@ class MockServer {
     // 금액은 서버(여기서는 모의 서버)가 계산한다.
     const items = req.items.map((it) => {
       const m = this.menu(req.truckId, it.menuId)!
-      return { menuId: it.menuId, qty: it.qty, name: m.name, price: m.price }
+      return { menuId: it.menuId, name: m.name, qty: it.qty, unitPrice: m.price }
     })
-    const totalAmount = items.reduce((s, it) => s + it.price * it.qty, 0)
+    const totalAmount = items.reduce((s, it) => s + it.unitPrice * it.qty, 0)
     const totalQty = items.reduce((s, it) => s + it.qty, 0)
     const orderName = totalQty > items[0].qty ? `${items[0].name} 외 ${totalQty - items[0].qty}건` : items[0].name
 
@@ -240,7 +241,6 @@ class MockServer {
       orderName,
       status: 'PENDING',
       createdAt: new Date().toISOString(),
-      pickupNumber: null,
       customerSub: u.sub,
       idempotencyKey,
     }
@@ -283,7 +283,9 @@ class MockServer {
     if (o.status !== 'AWAITING_PAYMENT') return { orderId, status: o.status }
 
     if (report.result === 'fail') {
-      setTimeout(() => this.setStatus(o, 'CANCELLED', `PAYMENT_FAILED:${report.code}`), 500)
+      // 토스 failUrl의 PAY_PROCESS_CANCELED는 고객이 결제창에서 취소한 경우다.
+      const reason: CancelReason = report.code === 'PAY_PROCESS_CANCELED' ? 'PAYMENT_CANCELED' : 'PAYMENT_FAILED'
+      setTimeout(() => this.setStatus(o, 'CANCELLED', reason), 500)
     } else if (report.amount !== o.totalAmount) {
       // 서버는 금액이 다르면 승인하지 않고 취소한다.
       setTimeout(() => this.setStatus(o, 'CANCELLED', 'AMOUNT_MISMATCH'), 500)
@@ -385,18 +387,17 @@ class MockServer {
     const menus = (this.state.menus[truckId] ?? []).filter((m) => !m.soldOut)
     if (!menus.length) return
     const picks = menus.slice(0, 1 + Math.floor(Math.random() * Math.min(2, menus.length)))
-    const items = picks.map((m) => ({ menuId: m.menuId, name: m.name, price: m.price, qty: 1 + Math.floor(Math.random() * 2) }))
+    const items = picks.map((m) => ({ menuId: m.menuId, name: m.name, unitPrice: m.price, qty: 1 + Math.floor(Math.random() * 2) }))
     for (const it of items) this.changeStock(truckId, it.menuId, -it.qty)
     const o: StoredOrder = {
       orderId: 'ord_' + randomId(20),
       truckId,
       truckName: this.state.trucks.find((t) => t.truckId === truckId)?.name,
       items,
-      totalAmount: items.reduce((s, it) => s + it.price * it.qty, 0),
+      totalAmount: items.reduce((s, it) => s + it.unitPrice * it.qty, 0),
       orderName: items[0].name + (items.length > 1 ? ` 외 ${items.length - 1}건` : ''),
       status: 'AWAITING_PAYMENT',
       createdAt: new Date().toISOString(),
-      pickupNumber: null,
       customerSub: 'mock-guest',
       idempotencyKey: randomId(16),
     }

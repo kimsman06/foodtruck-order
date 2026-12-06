@@ -1,4 +1,4 @@
-import type { OrderStatus } from '../types'
+import type { CancelReason, OrderStatus } from '../types'
 
 export const won = (n: number) => `${n.toLocaleString('ko-KR')}원`
 
@@ -25,13 +25,19 @@ export const STATUS_COLOR: Record<OrderStatus, string> = {
 /** 고객 화면의 단계 표시 순서 */
 export const PROGRESS_STEPS: OrderStatus[] = ['CONFIRMED', 'COOKING', 'READY', 'COMPLETED']
 
+const CANCEL_REASON_TEXT: Record<CancelReason, string> = {
+  SOLD_OUT: '재고가 부족해 주문이 취소되었습니다.',
+  PAYMENT_TIMEOUT: '결제 시간이 지나 주문이 취소되었습니다.',
+  PAYMENT_FAILED: '결제 승인이 거절되어 주문이 취소되었습니다.',
+  PAYMENT_CANCELED: '결제를 취소해 주문이 취소되었습니다.',
+  AMOUNT_MISMATCH: '결제 금액이 주문 금액과 달라 취소되었습니다. 결제는 환불됩니다.',
+  CONFIRM_FAILED: '주문을 확정하지 못해 취소되었습니다. 결제는 환불됩니다.',
+  UNKNOWN: '알 수 없는 오류로 주문이 취소되었습니다.',
+}
+
 export function cancelReasonText(reason?: string | null): string {
   if (!reason) return '주문이 취소되었습니다.'
-  if (reason === 'PAYMENT_TIMEOUT') return '결제 시간이 지나 주문이 취소되었습니다.'
-  if (reason === 'AMOUNT_MISMATCH') return '결제 금액이 주문 금액과 달라 취소되었습니다.'
-  if (reason.startsWith('PAYMENT_FAILED')) return '결제가 완료되지 않아 주문이 취소되었습니다.'
-  if (reason.startsWith('SOLD_OUT') || reason === 'OUT_OF_STOCK') return '재고가 부족해 주문이 취소되었습니다.'
-  return `주문이 취소되었습니다. (${reason})`
+  return CANCEL_REASON_TEXT[reason as CancelReason] ?? `주문이 취소되었습니다. (${reason})`
 }
 
 export function timeText(iso: string): string {
