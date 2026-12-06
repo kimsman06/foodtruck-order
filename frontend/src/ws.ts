@@ -97,7 +97,8 @@ class RealtimeClient {
     const token = await auth().getIdToken()
     if (!this.running) return
     if (!token) {
-      this.setState('idle')
+      // 세션 갱신이 잠깐 실패해도 연결을 영영 포기하지 않는다. 로그아웃이면 stop()이 running을 끈다.
+      this.scheduleReconnect()
       return
     }
     const sep = base.includes('?') ? '&' : '?'

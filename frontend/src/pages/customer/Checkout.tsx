@@ -177,9 +177,13 @@ export default function Checkout() {
 
   // 끝난 주문은 기억에서 지운다. 이미 결제된 주문이면 상태 화면으로.
   useEffect(() => {
-    if (stage.kind === 'cancelled') pendingOrder.clear()
+    if (stage.kind === 'cancelled') {
+      pendingOrder.clear()
+      // 같은 멱등 키로 다시 보내면 취소된 주문이 돌아오므로, 다음 주문을 위해 키를 바로 바꿔 둔다.
+      renewKey()
+    }
     if (stage.kind === 'paid') navigate(`/orders/${stage.info.orderId}`, { replace: true })
-  }, [stage, navigate])
+  }, [stage, navigate, renewKey])
 
   async function submit() {
     if (!cart.truckId || !cart.items.length) return
