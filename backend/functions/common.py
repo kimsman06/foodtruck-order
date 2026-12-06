@@ -77,3 +77,47 @@ def mask_phone(phone):
     if not phone:
         return None
     return phone[:3] + "*" * (len(phone) - 7) + phone[-4:]
+
+
+# ── API 공통: 오류 형식과 호출자 정보 ─────────────────────────────
+
+def error(status, code, message, **extra):
+    """오류 응답 형식은 {"code", "message"}로 통일한다(PLAN.md)."""
+    return response(status, {"code": code, "message": message, **extra})
+
+
+def _groups(raw):
+    # REST Cognito 권한 부여자는 cognito:groups를 "a,b" 또는 "[a b]" 같은 문자열로 넘긴다
+    if isinstance(raw, list):
+        return {str(g) for g in raw}
+    return {g for g in re.split(r"[\s,\[\]]+", str(raw or "")) if g}
+
+
+def caller(event):
+    """Cognito 권한 부여자가 검증한 ID 토큰 클레임. 인증 없는 요청이면 None.
+
+    반환: {"sub", "email", "groups": set, "truckId"}
+    """
+    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("claims") or {}
+    if not claims.get("sub"):
+        return None
+    return {
+        "sub": claims["sub"],
+        "email": claims.get("email"),
+        "groups": _groups(claims.get("cognito:groups")),
+        "truckId": claims.get("custom:truckId"),
+    }
+
+
+def is_admin(who):
+    return bool(who) and "admins" in who["groups"]
+
+
+def owns_truck(who, truck_id):
+    """사업자는 자기 트럭(custom:truckId)만, 운영자는 모든 트럭을 다룰 수 있다."""
+    return is_admin(who) or (bool(who) and "owners" in who["groups"] and who.get("truckId") == truck_id)
+
+
+def can_use_test_flags(who):
+    # testFlags(장애 주입·모의 PG)는 검증용 계정(testers 그룹)만 쓸 수 있다. 일반 고객이 보내면 무시한다
+    return bool(who) and bool({"testers", "admins"} & who["groups"])
