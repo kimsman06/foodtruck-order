@@ -197,5 +197,3 @@ cd infra && npx cdk destroy --all
 
 고객 메뉴, 사업자 보드, 운영자 실시간 현황, CloudWatch 대시보드가 부하 시나리오 L-1~L-5 동안 실시간으로 따라가는 장면(2분 14초, 1080p).
 
-- 릴리스 페이지: https://github.com/kimsman06/foodtruck-order/releases/tag/demo-2026-12-06
-- 영상 직접 링크: https://github.com/kimsman06/foodtruck-order/releases/download/demo-2026-12-06/load-demo-summary-1080p.mp4
