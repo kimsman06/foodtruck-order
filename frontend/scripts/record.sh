@@ -1,10 +1,28 @@
 #!/bin/zsh
-# 화면 하나를 그대로 녹화한다(macOS screencapture, 레티나 해상도 .mov, 소리 없음).
-# 사용: scripts/record.sh <저장 경로.mov> [화면 번호(기본 2: 보조 모니터)] [최대 초(기본 900)]
-# 끝낼 때는 Ctrl+C(또는 이 프로세스에 SIGINT). 처음 실행하면 macOS가 터미널의 화면 기록 권한을 물을 수 있다.
-OUT=${1:?저장할 .mov 경로를 주세요}
-DISPLAY_NO=${2:-2}
-MAX=${3:-900}
-mkdir -p "$(dirname "$OUT")"
-echo "녹화 시작: 화면 $DISPLAY_NO → $OUT (최대 ${MAX}초, Ctrl+C로 종료)"
-exec screencapture -x -v -D"$DISPLAY_NO" -V"$MAX" "$OUT"
+# 화면 하나를 그대로 녹화한다(macOS screencapture, .mov, 소리 없음).
+#   scripts/record.sh start <저장 경로.mov> [화면 번호(기본 2: 보조 모니터)]
+#   scripts/record.sh stop
+# 주의: screencapture -v는 Ctrl+C(SIGINT)로 끝내면 파일을 버린다. 그래서 FIFO로 키 입력을 보내 끝낸다.
+CTL=${TMPDIR:-/tmp}/foodtruck-record.ctl
+case $1 in
+  start)
+    OUT=${2:?저장할 .mov 경로를 주세요}
+    mkdir -p "$(dirname "$OUT")"
+    rm -f "$CTL" && mkfifo "$CTL"
+    # 쓰는 쪽을 열어 둔 채 잠자는 프로세스. 이게 없으면 screencapture가 바로 입력 끝(EOF)을 받고 멈춘다.
+    nohup sleep 86400 > "$CTL" 2>/dev/null &
+    echo $! > "$CTL.pid"
+    screencapture -x -v -D"${3:-2}" "$OUT" < "$CTL" >/dev/null 2>&1 &
+    echo "녹화 중: $OUT (끝낼 때: $0 stop)"
+    ;;
+  stop)
+    [ -p "$CTL" ] || { echo "녹화 중이 아닙니다."; exit 1; }
+    echo q > "$CTL"
+    sleep 1
+    kill "$(cat "$CTL.pid")" 2>/dev/null
+    rm -f "$CTL" "$CTL.pid"
+    sleep 3
+    echo "녹화를 끝냈습니다."
+    ;;
+  *) echo "사용: $0 start <파일.mov> [화면 번호] | $0 stop"; exit 1 ;;
+esac
