@@ -13,6 +13,7 @@
 
 - 서로의 경로를 고치지 않는다. 계약을 바꿔야 하면 이 문서를 고치는 쪽이 상대 세션에 알린다.
 - 프론트엔드 브랜치는 cloud-orch가 `main`에 병합한다.
+- 보고와 질문은 `herdr agent prompt cloud-orch "..."`로 보낸다(SendMessage는 herdr 세션 사이에서 전달되지 않는다). 단계 완료나 막힌 일이 있을 때만, 3줄 이내로. 세션끼리 직접 묻는 것도 같은 방법(`cloud-impl`, `cloud-front`).
 - 각 세션은 서로 겹치지 않는 작업을 서브에이전트로 병렬 처리한다. 같은 파일을 두 에이전트가 동시에 고치지 않게 파일 단위로 나눈다.
 
 ## 공개 저장소 규칙 (GitHub public)
@@ -74,6 +75,23 @@ WebSocket은 API Gateway WebSocket API 주소(`wss://...`)로 직접 연결한�
 | `GET /api/admin/stats?date=YYYY-MM-DD` | admins | | `{"byTruck":[{"truckId","orders","revenue"}],"byHour":[{"hour","orders","revenue"}]}` (Athena) |
 
 오류 응답 형식: `{"code":"...","message":"..."}`.
+
+### 응답 세부 규칙 (2026-12-06 확정)
+
+- 목록 응답은 항상 객체로 감싼다: `GET /api/owner/orders` → `{"orders":[...]}`, `GET /api/me/orders` → `{"orders":[...]}`, 최신순.
+- 주문 항목은 주문 시점의 이름과 가격을 함께 저장해 돌려준다: `{"menuId","name","qty","unitPrice"}`. 필드 이름은 `price`가 아니라 **`unitPrice`**. 메뉴가 나중에 바뀌어도 주문 내역은 그대로다.
+- `pickupNumber`는 결제 완료로 `CONFIRMED`가 될 때 트럭별 순번으로 정해진다. 그 전에는 응답에 없다(프론트엔드는 비어 있을 수 있다고 처리).
+- `cancelReason`은 아래 코드 중 하나다. 백엔드는 Step Functions 오류 이름을 이 코드로 바꿔 저장한다.
+
+| 코드 | 상황 |
+|------|------|
+| `SOLD_OUT` | 재고 예약 실패 |
+| `PAYMENT_TIMEOUT` | 결제 대기 시간 초과 |
+| `PAYMENT_FAILED` | PG 승인 거절 |
+| `PAYMENT_CANCELED` | 고객이 결제창에서 취소 |
+| `AMOUNT_MISMATCH` | 결제 금액이 주문 금액과 다름 |
+| `CONFIRM_FAILED` | 결제 후 주문 확정 실패(환불됨) |
+| `UNKNOWN` | 그 밖의 오류 |
 
 ### 주문 상태
 
