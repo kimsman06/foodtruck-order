@@ -1,0 +1,220 @@
+{
+  "scenario": "L-4",
+  "title": "결제 시간 초과 후 재고 복구",
+  "pass": true,
+  "startedAt": "2026-12-06T21:40:47+09:00",
+  "endedAt": "2026-12-06T21:41:54+09:00",
+  "target": {
+    "cdn": "https://d2rnajltkjsazq.cloudfront.net",
+    "truck": "truck-demo"
+  },
+  "params": {
+    "unpaid": 3,
+    "paid": 1,
+    "stock": 5,
+    "menu": "l4-timeout",
+    "paymentTimeoutSeconds": 60,
+    "pollSeconds": 5,
+    "mockPgDelayMs": 1500
+  },
+  "safety": {
+    "maxRps": 20,
+    "burst": 50
+  },
+  "checks": {
+    "주문 4건 모두 접수": true,
+    "결제 대기 중 재고 예약됨(5 → 1)": true,
+    "결제한 1건은 CONFIRMED": true,
+    "미결제 3건 모두 CANCELLED/PAYMENT_TIMEOUT": true,
+    "재고 자동 복구(1 → 4)": true,
+    "시간 초과 뒤 늦은 결제 콜백은 409": true
+  },
+  "counts": {
+    "initialStock": 5,
+    "reservedStock": 1,
+    "afterPaidStock": 1,
+    "finalStock": 4,
+    "lateCallbackStatus": 409,
+    "outcomes": {
+      "CANCELLED/PAYMENT_TIMEOUT": 3
+    }
+  },
+  "timings": {
+    "stockRestoredAtSec": 65.5,
+    "cancelObservedAtSec": [
+      65.6,
+      65.8,
+      65.9
+    ]
+  },
+  "http": {
+    "GET /orders/{id}": {
+      "count": 45,
+      "statusCodes": {
+        "200": 45
+      },
+      "kinds": {
+        "2xx": 45
+      },
+      "latencyMs": {
+        "n": 45,
+        "min": 86.9,
+        "p50": 99.4,
+        "p95": 123.7,
+        "p99": 199.0,
+        "max": 199.0,
+        "mean": 103.6
+      }
+    },
+    "GET /trucks/{t}/menus/{m}": {
+      "count": 16,
+      "statusCodes": {
+        "200": 16
+      },
+      "kinds": {
+        "2xx": 16
+      },
+      "latencyMs": {
+        "n": 16,
+        "min": 52.1,
+        "p50": 59.0,
+        "p95": 91.5,
+        "p99": 91.5,
+        "max": 91.5,
+        "mean": 62.5
+      }
+    },
+    "POST /orders": {
+      "count": 4,
+      "statusCodes": {
+        "201": 4
+      },
+      "kinds": {
+        "2xx": 4
+      },
+      "latencyMs": {
+        "n": 4,
+        "min": 117.3,
+        "p50": 121.6,
+        "p95": 299.0,
+        "p99": 299.0,
+        "max": 299.0,
+        "mean": 194.9
+      }
+    },
+    "POST /orders/{id}/payment": {
+      "count": 2,
+      "statusCodes": {
+        "202": 1,
+        "409": 1
+      },
+      "kinds": {
+        "2xx": 1,
+        "4xx": 1
+      },
+      "latencyMs": {
+        "n": 2,
+        "min": 61.2,
+        "p50": 61.2,
+        "p95": 93.7,
+        "p99": 93.7,
+        "max": 93.7,
+        "mean": 77.4
+      }
+    },
+    "PUT /trucks/{t}/menus/{m}": {
+      "count": 1,
+      "statusCodes": {
+        "200": 1
+      },
+      "kinds": {
+        "2xx": 1
+      },
+      "latencyMs": {
+        "n": 1,
+        "min": 140.8,
+        "p50": 140.8,
+        "p95": 140.8,
+        "p99": 140.8,
+        "max": 140.8,
+        "mean": 140.8
+      }
+    }
+  },
+  "detail": {
+    "orders": [
+      {
+        "orderId": "a28c41d8-5e7c-4699-9541-cea30350ce96",
+        "unpaid": true,
+        "outcome": "CANCELLED/PAYMENT_TIMEOUT",
+        "observedAtSec": 65.6
+      },
+      {
+        "orderId": "8611c634-bece-4fb0-b49e-20687c141878",
+        "unpaid": true,
+        "outcome": "CANCELLED/PAYMENT_TIMEOUT",
+        "observedAtSec": 65.8
+      },
+      {
+        "orderId": "c17aaa3f-5acd-474d-b29a-0cd4be92d287",
+        "unpaid": true,
+        "outcome": "CANCELLED/PAYMENT_TIMEOUT",
+        "observedAtSec": 65.9
+      },
+      {
+        "orderId": "4d14b428-00df-4e40-a9c0-867d27e089da",
+        "unpaid": false
+      }
+    ],
+    "stockSamples": [
+      [
+        6.4,
+        1
+      ],
+      [
+        11.7,
+        1
+      ],
+      [
+        17.1,
+        1
+      ],
+      [
+        22.5,
+        1
+      ],
+      [
+        27.9,
+        1
+      ],
+      [
+        33.2,
+        1
+      ],
+      [
+        38.6,
+        1
+      ],
+      [
+        44.0,
+        1
+      ],
+      [
+        49.4,
+        1
+      ],
+      [
+        54.8,
+        1
+      ],
+      [
+        60.1,
+        1
+      ],
+      [
+        65.5,
+        4
+      ]
+    ]
+  }
+}

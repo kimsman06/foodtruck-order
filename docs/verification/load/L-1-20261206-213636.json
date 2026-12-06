@@ -1,0 +1,241 @@
+{
+  "scenario": "L-1",
+  "title": "재고 경합(초과 판매 방지)",
+  "pass": true,
+  "startedAt": "2026-12-06T21:36:26+09:00",
+  "endedAt": "2026-12-06T21:36:36+09:00",
+  "target": {
+    "cdn": "https://d2rnajltkjsazq.cloudfront.net",
+    "truck": "truck-demo"
+  },
+  "params": {
+    "orders": 50,
+    "stock": 10,
+    "menu": "l1-limited",
+    "price": 5000,
+    "mockPgDelayMs": 1500,
+    "paymentTimeoutSeconds": 60
+  },
+  "safety": {
+    "maxRps": 20,
+    "burst": 50
+  },
+  "checks": {
+    "주문 50건 모두 201 접수 또는 409 SOLD_OUT": true,
+    "결제 단계까지 간 주문 정확히 10건": true,
+    "나머지 40건은 SOLD_OUT(409 거절 또는 Saga 취소)": true,
+    "결제한 주문 모두 CONFIRMED, 확정 10건(초과 판매 0)": true,
+    "결제 기록(APPROVED) 수 = 확정 주문 수": true,
+    "재고가 한 번도 음수가 아님": true,
+    "최종 재고 0": true
+  },
+  "counts": {
+    "accepted": 38,
+    "rejected409SoldOut": 12,
+    "sagaSoldOut": 28,
+    "winners": 10,
+    "confirmed": 10,
+    "paymentsApproved": 10,
+    "otherResponses": {},
+    "initialStock": 10,
+    "finalStock": 0,
+    "minStockSeen": 0
+  },
+  "timings": {
+    "burstSeconds": 1.21,
+    "classifiedSeconds": 4.69,
+    "allSettledSeconds": 8.83
+  },
+  "http": {
+    "GET /orders/{id}": {
+      "count": 84,
+      "statusCodes": {
+        "200": 84
+      },
+      "kinds": {
+        "2xx": 84
+      },
+      "latencyMs": {
+        "n": 84,
+        "min": 68.8,
+        "p50": 101.6,
+        "p95": 588.2,
+        "p99": 758.2,
+        "max": 758.2,
+        "mean": 161.0
+      }
+    },
+    "GET /trucks/{t}/menus/{m}": {
+      "count": 12,
+      "statusCodes": {
+        "200": 12
+      },
+      "kinds": {
+        "2xx": 12
+      },
+      "latencyMs": {
+        "n": 12,
+        "min": 46.7,
+        "p50": 57.5,
+        "p95": 125.6,
+        "p99": 125.6,
+        "max": 125.6,
+        "mean": 62.7
+      }
+    },
+    "POST /orders": {
+      "count": 50,
+      "statusCodes": {
+        "201": 38,
+        "409": 12
+      },
+      "kinds": {
+        "2xx": 38,
+        "4xx": 12
+      },
+      "latencyMs": {
+        "n": 50,
+        "min": 297.3,
+        "p50": 708.3,
+        "p95": 872.1,
+        "p99": 916.3,
+        "max": 916.3,
+        "mean": 577.6
+      }
+    },
+    "POST /orders/{id}/payment": {
+      "count": 10,
+      "statusCodes": {
+        "202": 10
+      },
+      "kinds": {
+        "2xx": 10
+      },
+      "latencyMs": {
+        "n": 10,
+        "min": 206.4,
+        "p50": 602.6,
+        "p95": 803.8,
+        "p99": 803.8,
+        "max": 803.8,
+        "mean": 507.3
+      }
+    },
+    "PUT /trucks/{t}/menus/{m}": {
+      "count": 1,
+      "statusCodes": {
+        "200": 1
+      },
+      "kinds": {
+        "2xx": 1
+      },
+      "latencyMs": {
+        "n": 1,
+        "min": 141.5,
+        "p50": 141.5,
+        "p95": 141.5,
+        "p99": 141.5,
+        "max": 141.5,
+        "mean": 141.5
+      }
+    }
+  },
+  "detail": {
+    "winners": [
+      "d19645d3-bae3-434c-bb1d-ef63804c3bd4",
+      "374509ec-59d3-4dc7-b03c-ef496f77dcd2",
+      "5d8f5801-b49d-44bb-b24e-257d5e12e023",
+      "dc350ba8-cd83-40c7-8204-6039a9722b95",
+      "5700335b-03de-46f8-b8b4-792a2b593915",
+      "ca2bbc08-e183-4fa0-911f-0dabe3ee9ff0",
+      "49d703e1-6f56-4486-934a-bcc9bc5795c6",
+      "7fe82fb5-f8ee-4d46-9d72-d33e21e9d21a",
+      "bd25deb7-9a06-40e3-aa57-37ea13bd88b3",
+      "b8e4aea6-63b2-447d-9c65-096e8fc6722f"
+    ],
+    "payCallbacks": [
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      },
+      {
+        "status": 202,
+        "tries": 1
+      }
+    ],
+    "stockSamples": [
+      [
+        0.1,
+        10
+      ],
+      [
+        1.1,
+        0
+      ],
+      [
+        2.2,
+        0
+      ],
+      [
+        3.2,
+        0
+      ],
+      [
+        4.3,
+        0
+      ],
+      [
+        5.4,
+        0
+      ],
+      [
+        6.4,
+        0
+      ],
+      [
+        7.5,
+        0
+      ],
+      [
+        8.5,
+        0
+      ],
+      [
+        9.6,
+        0
+      ]
+    ]
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "scenario": "L-2",
+  "title": "멱등 키 연타",
+  "pass": true,
+  "startedAt": "2026-12-06T21:36:40+09:00",
+  "endedAt": "2026-12-06T21:36:45+09:00",
+  "target": {
+    "cdn": "https://d2rnajltkjsazq.cloudfront.net",
+    "truck": "truck-demo"
+  },
+  "params": {
+    "repeats": 20,
+    "payRepeats": 3,
+    "menu": "l2-idem",
+    "stock": 100,
+    "mockPgDelayMs": 1500
+  },
+  "safety": {
+    "maxRps": 20,
+    "burst": 50
+  },
+  "checks": {
+    "20건 모두 2xx": true,
+    "주문 ID 1개로 수렴": true,
+    "201(새 주문)은 1건, 나머지는 200(duplicate)": true,
+    "주문 CONFIRMED": true,
+    "결제 기록 1건(APPROVED)": true,
+    "결제 콜백 중 202가 1건 이상(나머지는 409 이미 처리)": true,
+    "재고 1개만 차감(100 → 99)": true
+  },
+  "counts": {
+    "statusCodes": {
+      "200": 19,
+      "201": 1
+    },
+    "distinctOrderIds": 1,
+    "payCallbackCodes": {
+      "202": 1,
+      "409": 2
+    },
+    "initialStock": 100,
+    "finalStock": 99,
+    "paymentStatus": "APPROVED"
+  },
+  "timings": {
+    "burstSeconds": 0.61
+  },
+  "http": {
+    "GET /orders/{id}": {
+      "count": 4,
+      "statusCodes": {
+        "200": 4
+      },
+      "kinds": {
+        "2xx": 4
+      },
+      "latencyMs": {
+        "n": 4,
+        "min": 79.8,
+        "p50": 87.8,
+        "p95": 150.8,
+        "p99": 150.8,
+        "max": 150.8,
+        "mean": 102.9
+      }
+    },
+    "GET /trucks/{t}/menus/{m}": {
+      "count": 2,
+      "statusCodes": {
+        "200": 2
+      },
+      "kinds": {
+        "2xx": 2
+      },
+      "latencyMs": {
+        "n": 2,
+        "min": 57.0,
+        "p50": 57.0,
+        "p95": 62.2,
+        "p99": 62.2,
+        "max": 62.2,
+        "mean": 59.6
+      }
+    },
+    "POST /orders": {
+      "count": 20,
+      "statusCodes": {
+        "200": 19,
+        "201": 1
+      },
+      "kinds": {
+        "2xx": 20
+      },
+      "latencyMs": {
+        "n": 20,
+        "min": 153.3,
+        "p50": 233.7,
+        "p95": 294.4,
+        "p99": 295.3,
+        "max": 295.3,
+        "mean": 222.9
+      }
+    },
+    "POST /orders/{id}/payment": {
+      "count": 3,
+      "statusCodes": {
+        "202": 1,
+        "409": 2
+      },
+      "kinds": {
+        "2xx": 1,
+        "4xx": 2
+      },
+      "latencyMs": {
+        "n": 3,
+        "min": 71.8,
+        "p50": 87.0,
+        "p95": 91.3,
+        "p99": 91.3,
+        "max": 91.3,
+        "mean": 83.4
+      }
+    },
+    "PUT /trucks/{t}/menus/{m}": {
+      "count": 1,
+      "statusCodes": {
+        "200": 1
+      },
+      "kinds": {
+        "2xx": 1
+      },
+      "latencyMs": {
+        "n": 1,
+        "min": 54.4,
+        "p50": 54.4,
+        "p95": 54.4,
+        "p99": 54.4,
+        "max": 54.4,
+        "mean": 54.4
+      }
+    }
+  },
+  "detail": {
+    "orderId": "a138aa57-0294-4f5f-be89-c7bf5ff65650",
+    "orderStatus": "CONFIRMED"
+  }
+}

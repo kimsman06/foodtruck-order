@@ -1,0 +1,11 @@
+{
+  "run": "부하 시연 본 실행 (2026-12-06 21:36~21:45 KST, 트럭 truck-demo, CloudFront 경유)",
+  "L-1": {"orders": 50, "stock": 10, "confirmed": 10, "soldOut": 40, "soldOutBreakdown": {"rejected409AtCreate": 12, "sagaCancelledSoldOut": 28}, "oversell": 0, "minStockSeen": 0, "finalStock": 0},
+  "L-2": {"repeats": 20, "distinctOrders": 1, "payments": 1, "responses": {"201": 1, "200": 19}, "payCallbacks": {"202": 1, "409": 2}, "stockDelta": 1},
+  "L-3": {"rate": "300/min x 3 min", "sent": 900, "createP50ms": 116.1, "createP95ms": 137.6, "createP99ms": 207.6, "paymentCallbackP50ms": 72.8, "paymentCallbackP99ms": 136.7, "create5xx": 0, "createErrorRate": 0.0, "throttled429": 0, "waf403": 0, "confirmed": 796, "unpaid": 104, "unpaidLaterCancelledByTimeout": 104},
+  "L-4": {"orders": 4, "paid": 1, "timeoutCancelled": 3, "stock": "5 -> 1 (reserved) -> 4 (auto-restored)", "lateCallback": 409},
+  "L-5": {"wafLimitPer5min": 1000, "clientRequests": 30, "waf403": 30, "blockStarted": "첫 요청부터(직전 5분 L-3·L-4 트래픽으로 이미 한도 초과)", "unblockedAfterSeconds": 62, "cloudWatchBlockedRequests20min": 65},
+  "liveTotalsAfterRun": {"orders": 943, "confirmed": 808, "cancelled": 135, "revenue": 4433000},
+  "timeoutRecoveriesTotal": 107,
+  "wafLimitFinal": 1000
+}
