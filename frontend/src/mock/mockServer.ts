@@ -3,7 +3,9 @@
 // 그래서 탭 하나는 고객, 다른 탭은 사업자로 열면 실시간 흐름이 보인다.
 import type { AuthUser } from '../auth'
 import type {
+  AdminLive,
   AdminStats,
+  LiveCounts,
   CancelReason,
   CreateOrderRequest,
   CreateOrderResponse,
@@ -420,6 +422,105 @@ class MockServer {
     }
     this.state.orders.unshift(o)
     this.setStatus(o, 'CONFIRMED')
+  }
+
+  async getAdminLive(user: AuthUser | null): Promise<AdminLive> {
+    await latency()
+    const u = this.requireUser(user)
+    if (!u.groups.includes('admins')) throw new MockHttpError(403, { code: 'FORBIDDEN', message: '권한이 없습니다.' })
+    const today = ymdOf(Date.now())
+    const zero = (): LiveCounts => ({ orders: 0, confirmed: 0, cancelled: 0, revenue: 0 })
+    const totals = zero()
+    const byTruck = new Map(this.state.trucks.map((t) => [t.truckId, { truckId: t.truckId, ...zero() }]))
+    const PAID: OrderStatus[] = ['CONFIRMED', 'COOKING', 'READY', 'COMPLETED']
+    for (const o of this.state.orders) {
+      if (ymdOf(o.createdAt) !== today) continue
+      const bt = byTruck.get(o.truckId)
+      for (const c of bt ? [totals, bt] : [totals]) {
+        c.orders += 1
+        if (PAID.includes(o.status)) {
+          c.confirmed += 1
+          c.revenue += o.totalAmount
+        }
+        if (o.status === 'CANCELLED') c.cancelled += 1
+      }
+    }
+    return {
+      updatedAt: Date.now(),
+      totals,
+      byTruck: [...byTruck.values()].map((t) => ({
+        ...t,
+        soldOutMenus: (this.state.menus[t.truckId] ?? []).filter((m) => m.soldOut || m.stock <= 0).map((m) => m.name),
+      })),
+    }
+  }
+
+  /**
+   * 부하 시연 연습용 가상 주문 폭주. 실제 L-1~L-4와 비슷하게
+   * 재고가 없으면 SOLD_OUT으로 취소, 일부는 결제하지 않아 잠시 뒤 PAYMENT_TIMEOUT, 나머지는 잠깐 뒤 결제 완료.
+   * 다른 탭이 상태를 덮어쓸 수 있으니 타이머에서는 주문을 id로 다시 찾는다.
+   */
+  simulateRush(truckId: string, count = 200, durationMs = 60_000): () => void {
+    const timers = new Set<ReturnType<typeof setTimeout>>()
+    const later = (fn: () => void, ms: number) => {
+      const t = setTimeout(() => {
+        timers.delete(t)
+        fn()
+      }, ms)
+      timers.add(t)
+    }
+    const find = (id: string) => this.state.orders.find((x) => x.orderId === id)
+    let sent = 0
+    const tick = setInterval(() => {
+      if (sent++ >= count) {
+        clearInterval(tick)
+        return
+      }
+      const menus = this.state.menus[truckId] ?? []
+      if (!menus.length) return
+      const m = menus[Math.floor(Math.random() * menus.length)]
+      const qty = 1 + (Math.random() < 0.3 ? 1 : 0)
+      const o: StoredOrder = {
+        orderId: 'ord_' + randomId(20),
+        truckId,
+        truckName: this.state.trucks.find((t) => t.truckId === truckId)?.name,
+        items: [{ menuId: m.menuId, name: m.name, unitPrice: m.price, qty }],
+        totalAmount: m.price * qty,
+        orderName: m.name,
+        status: 'AWAITING_PAYMENT',
+        createdAt: Date.now(),
+        customerSub: 'mock-rush',
+        idempotencyKey: randomId(16),
+      }
+      this.state.orders.unshift(o)
+      if (m.stock < qty) {
+        // 재고를 잡지 못했으니 되돌릴 재고도 없다(setStatus의 restoreStock을 피한다).
+        o.status = 'CANCELLED'
+        o.cancelReason = 'SOLD_OUT'
+        this.save()
+        this.emitLocal(this.statusMessage(o))
+        return
+      }
+      this.changeStock(truckId, m.menuId, -qty)
+      this.save()
+      const id = o.orderId
+      if (Math.random() < 0.15) {
+        later(() => {
+          const cur = find(id)
+          if (cur?.status === 'AWAITING_PAYMENT') this.setStatus(cur, 'CANCELLED', 'PAYMENT_TIMEOUT')
+        }, 8000)
+      } else {
+        later(() => {
+          const cur = find(id)
+          if (cur?.status === 'AWAITING_PAYMENT') this.setStatus(cur, 'CONFIRMED')
+        }, 300 + Math.random() * 1500)
+      }
+    }, Math.max(20, durationMs / count))
+    return () => {
+      clearInterval(tick)
+      for (const t of timers) clearTimeout(t)
+      timers.clear()
+    }
   }
 
   /** 모의 데이터를 처음 상태로 되돌린다. */

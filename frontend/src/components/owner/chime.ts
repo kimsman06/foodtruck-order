@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 const STORAGE_KEY = 'foodtruck.owner.sound'
+/** 주문이 몰릴 때 소리가 겹쳐 울리지 않도록 최소 간격 */
+const MIN_GAP_MS = 2000
 
 type AudioCtor = typeof AudioContext
 
@@ -36,6 +38,7 @@ function tone(ctx: AudioContext, freq: number, start: number, duration: number) 
 export function useChime() {
   const [enabled, setEnabled] = useState(readSaved)
   const ctxRef = useRef<AudioContext | null>(null)
+  const lastAt = useRef(0)
   const supported = audioCtor() !== null
 
   /** 사용자 제스처 안에서 불러야 한다. */
@@ -90,9 +93,13 @@ export function useChime() {
     }
   }, [enabled, unlock])
 
-  /** 새 주문이 들어왔을 때 부른다. 꺼져 있으면 아무것도 안 한다. */
+  /** 새 주문이 들어왔을 때 부른다. 꺼져 있으면 아무것도 안 하고, 2초에 한 번까지만 울린다. */
   const notify = useCallback(() => {
-    if (enabled) play()
+    if (!enabled) return
+    const t = Date.now()
+    if (t - lastAt.current < MIN_GAP_MS) return
+    lastAt.current = t
+    play()
   }, [enabled, play])
 
   useEffect(

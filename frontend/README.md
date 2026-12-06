@@ -42,3 +42,10 @@ npm run typecheck
 ## 결제
 
 토스페이먼츠 결제위젯 SDK v2(`@tosspayments/tosspayments-sdk`). 클라이언트 키는 `config.json`의 `tossClientKey`에서만 읽는다. 결제 금액은 서버가 준 `totalAmount`만 쓰고, 승인은 서버가 한다(시크릿 키는 브라우저에 없다).
+
+## 부하 시연 녹화
+
+- **운영자 실시간 현황:** `/admin/live`. `GET /api/admin/live`를 5초마다 읽어 주문·결제 완료·취소·매출, 분당 주문, 최근 5분 흐름, 트럭별 현황과 품절 메뉴를 보여 준다.
+- **창 배치:** `scripts/demo-windows.sh`. 주소창 없는 Chrome 앱 창으로 고객 메뉴, 사업자 보드, 운영자 현황, CloudWatch 대시보드를 한 화면에 나란히 띄운다. 역할마다 따로 된 Chrome 프로필(`~/.config/foodtruck/chrome-demo/`)을 써서 로그인이 섞이지 않는다. 배포 주소와 대시보드 주소는 환경 변수(`DEMO_SITE`, `DEMO_CLOUDWATCH_URL`)로만 넘긴다.
+- **녹화:** `scripts/record.sh <파일.mov> [화면 번호]`. Ctrl+C로 끝낸다.
+- **모의 연습:** `VITE_MOCK=1 npm run dev`로 띄우면 `config.local.json`을 건너뛰고 모의 모드로 열린다. 운영자 현황의 모의 도구에서 "1분에 200건"을 누르면 가상 주문이 쏟아진다.

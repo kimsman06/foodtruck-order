@@ -22,6 +22,7 @@ const Confirm = lazy(() => import('./pages/auth/Confirm'))
 const OwnerBoard = lazy(() => import('./pages/owner/OwnerBoard'))
 const OwnerMenu = lazy(() => import('./pages/owner/OwnerMenu'))
 const AdminStats = lazy(() => import('./pages/admin/AdminStats'))
+const AdminLive = lazy(() => import('./pages/admin/AdminLive'))
 
 export default function App() {
   return (
@@ -46,6 +47,7 @@ export default function App() {
                 <Route path="owner" element={<RequireRole role="owners"><OwnerBoard /></RequireRole>} />
                 <Route path="owner/menu" element={<RequireRole role="owners"><OwnerMenu /></RequireRole>} />
                 <Route path="admin" element={<RequireRole role="admins"><AdminStats /></RequireRole>} />
+                <Route path="admin/live" element={<RequireRole role="admins"><AdminLive /></RequireRole>} />
 
                 <Route path="*" element={<EmptyState icon="🧭" title="페이지를 찾을 수 없습니다." />} />
               </Route>

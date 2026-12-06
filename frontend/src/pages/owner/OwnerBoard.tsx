@@ -2,8 +2,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '../../AuthContext'
 import { ApiError, api, mockControls } from '../../api'
-import { ConnectionBadge, SoundToggle } from '../../components/owner/BoardControls'
+import { CompactToggle, ConnectionBadge, RecentOrdersCounter, SoundToggle } from '../../components/owner/BoardControls'
 import { useChime } from '../../components/owner/chime'
+import { useCompactCards } from '../../components/owner/compactPref'
+import { mergeReloaded } from '../../components/owner/mergeOrders'
+import { NewOrderPill, type PillState } from '../../components/owner/NewOrderPill'
 import { OrderCard } from '../../components/owner/OrderCard'
 import type { NextStatus } from '../../components/owner/orderActions'
 import { Button, EmptyState, ErrorBox, MockPanel, PageLoading, PageTitle } from '../../components/ui'
@@ -22,15 +25,16 @@ const COLUMNS: { status: BoardStatus; title: string; icon: string; head: string;
 
 const BOARD_STATUSES: OrderStatus[] = ['CONFIRMED', 'COOKING', 'READY']
 const FLASH_MS = 6000
+/** 새 주문 1건 알림은 예전처럼 잠시 뒤 사라진다. 2건 이상 모이면 사장님이 누를 때까지 둔다. */
 const BANNER_MS = 6000
 /** 처음 보는 주문의 ORDER_STATUS가 오면 NEW_ORDER가 뒤따를 수 있으므로 잠깐 기다렸다가 목록을 다시 읽는다. */
 const UNKNOWN_RELOAD_DELAY_MS = 1500
-
-interface Banner {
-  key: string
-  orderId: string
-  pickupNumber: Order['pickupNumber']
-}
+/** 모르는 주문 때문에 다시 읽는 것은 이 간격보다 자주 하지 않는다(부하 때 GET 폭주 방지). */
+const UNKNOWN_RELOAD_GAP_MS = 3000
+/** 한 열에 처음 그리는 카드 수, "더 보기" 한 번에 늘어나는 수 */
+const PAGE = 30
+const RECENT_WINDOW_MS = 60000
+const RECENT_TICK_MS = 2000
 
 const time = (o: Order) => toMs(o.createdAt)
 
@@ -38,6 +42,16 @@ function isToday(t: number | string): boolean {
   const d = new Date(toMs(t))
   const n = new Date()
   return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()
+}
+
+function pruneFlash(m: Map<string, number>, t: number): Map<string, number> {
+  let changed = false
+  const next = new Map<string, number>()
+  for (const [id, until] of m) {
+    if (until > t) next.set(id, until)
+    else changed = true
+  }
+  return changed ? next : m
 }
 
 function without<T>(rec: Record<string, T>, key: string): Record<string, T> {
@@ -70,8 +84,11 @@ function Board({ truckId }: { truckId: string }) {
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const [pending, setPending] = useState<Record<string, true>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [flash, setFlash] = useState<Set<string>>(() => new Set())
-  const [banners, setBanners] = useState<Banner[]>([])
+  // 주문 ID → 깜빡임이 끝나는 시각. 타이머 하나가 1초마다 지난 것을 치운다.
+  const [flash, setFlash] = useState<Map<string, number>>(() => new Map())
+  const [pill, setPill] = useState<PillState | null>(null)
+  const [recent, setRecent] = useState(0)
+  const [limits, setLimits] = useState<Record<BoardStatus, number>>({ CONFIRMED: PAGE, COOKING: PAGE, READY: PAGE })
   const [tab, setTab] = useState<BoardStatus>('CONFIRMED')
   const [now, setNow] = useState(() => Date.now())
 
@@ -79,32 +96,57 @@ function Board({ truckId }: { truckId: string }) {
   useEffect(() => {
     ordersRef.current = orders
   }, [orders])
+  const pendingRef = useRef(pending)
+  useEffect(() => {
+    pendingRef.current = pending
+  }, [pending])
   const announced = useRef(new Set<string>())
-  const timers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  /** 주문 ID → 화면에서 마지막으로 바뀐 시각. 다시 읽은 목록과 합칠 때 쓴다. */
+  const touched = useRef(new Map<string, number>())
+  const arrivals = useRef<number[]>([])
+  const pillCount = useRef(0)
+  const pillTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const unknownTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const unknownIds = useRef(new Set<string>())
+  const lastReloadAt = useRef(0)
   const loadSeq = useRef(0)
   const initialized = useRef(false)
-  const announceRef = useRef<(o: Order) => void>(() => {})
+  const announceRef = useRef<(list: Order[]) => void>(() => {})
+  const boardTop = useRef<HTMLDivElement>(null)
 
-  const later = useCallback((fn: () => void, ms: number) => {
-    const t = setTimeout(() => {
-      timers.current.delete(t)
-      fn()
-    }, ms)
-    timers.current.add(t)
+  const touch = (id: string) => touched.current.set(id, Date.now())
+
+  const countRecent = useCallback((t: number) => {
+    const a = arrivals.current
+    let i = 0
+    while (i < a.length && a[i] <= t - RECENT_WINDOW_MS) i++
+    if (i) a.splice(0, i)
+    return a.length
   }, [])
 
   useEffect(() => {
-    const set = timers.current
     const tick = setInterval(() => setNow(Date.now()), 30000)
+    const recentTick = setInterval(() => setRecent(countRecent(Date.now())), RECENT_TICK_MS)
     return () => {
       clearInterval(tick)
-      for (const t of set) clearTimeout(t)
-      set.clear()
+      clearInterval(recentTick)
+      if (pillTimer.current) clearTimeout(pillTimer.current)
+      if (unknownTimer.current) clearTimeout(unknownTimer.current)
     }
-  }, [])
+  }, [countRecent])
+
+  // 깜빡이는 카드가 있을 때만 도는 타이머 하나(주문마다 타이머를 만들지 않는다).
+  const flashing = flash.size > 0
+  useEffect(() => {
+    if (!flashing) return
+    const t = setInterval(() => setFlash((m) => pruneFlash(m, Date.now())), 1000)
+    return () => clearInterval(t)
+  }, [flashing])
 
   const reload = useCallback(async () => {
     const seq = ++loadSeq.current
+    const startedAt = Date.now()
+    lastReloadAt.current = startedAt
     try {
       const list = await api.listOwnerOrders()
       if (seq !== loadSeq.current) return
@@ -112,8 +154,11 @@ function Board({ truckId }: { truckId: string }) {
       const missed = initialized.current ? list.filter((o) => o.status === 'CONFIRMED' && !announced.current.has(o.orderId)) : []
       for (const o of list) announced.current.add(o.orderId)
       initialized.current = true
-      setOrders(list)
-      for (const o of missed) announceRef.current(o)
+      const snapshot = new Map(touched.current)
+      setOrders((cur) => mergeReloaded(cur, list, snapshot, startedAt))
+      // 이번 읽기보다 먼저 바뀐 기록은 더 필요 없다.
+      for (const [id, t] of touched.current) if (t < startedAt) touched.current.delete(id)
+      announceRef.current(missed)
       setLoadError(null)
       setRefreshError(null)
     } catch (err) {
@@ -133,22 +178,53 @@ function Board({ truckId }: { truckId: string }) {
 
   useOnReconnect(() => void reload())
 
+  // 모르는 주문의 상태 알림이 쏟아져도 대기 중인 타이머는 하나, 다시 읽기는 3초에 한 번까지만.
+  const scheduleUnknownReload = useCallback(
+    (id: string) => {
+      unknownIds.current.add(id)
+      if (unknownTimer.current) return
+      const fire = () => {
+        const wait = lastReloadAt.current + UNKNOWN_RELOAD_GAP_MS - Date.now()
+        if (wait > 0) {
+          unknownTimer.current = setTimeout(fire, wait)
+          return
+        }
+        unknownTimer.current = null
+        const ids = unknownIds.current
+        unknownIds.current = new Set()
+        if ([...ids].some((x) => !announced.current.has(x))) void reload()
+      }
+      unknownTimer.current = setTimeout(fire, UNKNOWN_RELOAD_DELAY_MS)
+    },
+    [reload],
+  )
+
+  const dismissPill = useCallback(() => {
+    pillCount.current = 0
+    if (pillTimer.current) clearTimeout(pillTimer.current)
+    pillTimer.current = null
+    setPill(null)
+  }, [])
+
   const announce = useCallback(
-    (order: Order) => {
-      setFlash((s) => new Set(s).add(order.orderId))
-      later(() => {
-        setFlash((s) => {
-          const n = new Set(s)
-          n.delete(order.orderId)
-          return n
-        })
-      }, FLASH_MS)
-      const key = `${order.orderId}-${Date.now()}`
-      setBanners((b) => [{ key, orderId: order.orderId, pickupNumber: order.pickupNumber }, ...b].slice(0, 3))
-      later(() => setBanners((b) => b.filter((x) => x.key !== key)), BANNER_MS)
+    (list: Order[]) => {
+      if (!list.length) return
+      const t = Date.now()
+      setFlash((m) => {
+        const n = new Map(m)
+        for (const o of list) n.set(o.orderId, t + FLASH_MS)
+        return n
+      })
+      for (let i = 0; i < list.length; i++) arrivals.current.push(t)
+      setRecent(countRecent(t))
+      const latest = list.reduce((a, b) => (time(b) > time(a) ? b : a))
+      pillCount.current += list.length
+      setPill({ count: pillCount.current, pickupNumber: latest.pickupNumber })
+      if (pillTimer.current) clearTimeout(pillTimer.current)
+      pillTimer.current = pillCount.current === 1 ? setTimeout(dismissPill, BANNER_MS) : null
       chime.notify()
     },
-    [later, chime],
+    [chime, countRecent, dismissPill],
   )
 
   useEffect(() => {
@@ -159,6 +235,7 @@ function Board({ truckId }: { truckId: string }) {
     if (msg.type === 'NEW_ORDER') {
       const order = msg.order
       if (order.truckId !== truckId) return
+      touch(order.orderId)
       setOrders((list) =>
         list.some((o) => o.orderId === order.orderId)
           ? list.map((o) => (o.orderId === order.orderId ? { ...o, ...order } : o))
@@ -166,60 +243,66 @@ function Board({ truckId }: { truckId: string }) {
       )
       if (!announced.current.has(order.orderId)) {
         announced.current.add(order.orderId)
-        announce(order)
+        announce([order])
       }
       return
     }
     if (msg.type !== 'ORDER_STATUS' || msg.truckId !== truckId) return
 
-    const known = ordersRef.current.some((o) => o.orderId === msg.orderId)
+    // ordersRef는 렌더 뒤에 갱신되므로, 같은 순간에 온 NEW_ORDER도 알도록 announced로 판단한다.
+    const known = announced.current.has(msg.orderId) || ordersRef.current.some((o) => o.orderId === msg.orderId)
     if (!known) {
-      if (!BOARD_STATUSES.includes(msg.status)) return
-      const id = msg.orderId
-      later(() => {
-        if (!ordersRef.current.some((o) => o.orderId === id)) void reload()
-      }, UNKNOWN_RELOAD_DELAY_MS)
+      if (BOARD_STATUSES.includes(msg.status)) scheduleUnknownReload(msg.orderId)
       return
     }
+    touch(msg.orderId)
     if (msg.status === 'CANCELLED') {
       setOrders((list) => list.filter((o) => o.orderId !== msg.orderId))
       return
     }
     setOrders((list) =>
-      list.map((o) =>
-        o.orderId === msg.orderId ? { ...o, status: msg.status, pickupNumber: msg.pickupNumber ?? o.pickupNumber } : o,
-      ),
+      list.some((o) => o.orderId === msg.orderId)
+        ? list.map((o) =>
+            o.orderId === msg.orderId ? { ...o, status: msg.status, pickupNumber: msg.pickupNumber ?? o.pickupNumber } : o,
+          )
+        : list,
     )
   })
 
+  // 카드 memo가 듣도록 pending은 ref로 읽어 함수가 바뀌지 않게 한다.
   const advance = useCallback(
     async (order: Order, next: NextStatus) => {
       const id = order.orderId
-      if (pending[id]) return
+      if (pendingRef.current[id]) return
       const prev = order.status
+      pendingRef.current = { ...pendingRef.current, [id]: true }
       setPending((p) => ({ ...p, [id]: true }))
       setErrors((e) => without(e, id))
-      setFlash((s) => {
-        if (!s.has(id)) return s
-        const n = new Set(s)
+      setFlash((m) => {
+        if (!m.has(id)) return m
+        const n = new Map(m)
         n.delete(id)
         return n
       })
       // 낙관적으로 먼저 옮기고, 실패하면 되돌린다.
+      touch(id)
       setOrders((list) => list.map((o) => (o.orderId === id ? { ...o, status: next } : o)))
       try {
         const res = await api.updateOrderStatus(id, next)
+        touch(id)
         setOrders((list) => list.map((o) => (o.orderId === id ? { ...o, status: res.status } : o)))
       } catch (err) {
+        touch(id)
         setOrders((list) => list.map((o) => (o.orderId === id && o.status === next ? { ...o, status: prev } : o)))
         setErrors((e) => ({ ...e, [id]: err instanceof Error ? err.message : '상태를 바꾸지 못했습니다.' }))
         // 상태가 이미 바뀐 경우(다른 기기에서 처리 등) 서버 기준으로 다시 맞춘다.
         if (err instanceof ApiError && err.status === 409) void reload()
       } finally {
+        pendingRef.current = without(pendingRef.current, id)
         setPending((p) => without(p, id))
       }
     },
-    [pending, reload],
+    [reload],
   )
 
   const dismissError = useCallback((id: string) => setErrors((e) => without(e, id)), [])
@@ -233,10 +316,19 @@ function Board({ truckId }: { truckId: string }) {
     return by
   }, [orders])
 
+  const activeCount = columns.CONFIRMED.length + columns.COOKING.length + columns.READY.length
+  const cards = useCompactCards(activeCount)
+
   const today = useMemo(() => {
     const done = orders.filter((o) => o.status === 'COMPLETED' && isToday(o.createdAt))
     return { count: done.length, revenue: done.reduce((s, o) => s + o.totalAmount, 0) }
   }, [orders])
+
+  const openPill = () => {
+    setTab('CONFIRMED')
+    dismissPill()
+    boardTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const [simulating, setSimulating] = useState(false)
   const simulate = () => {
@@ -247,35 +339,37 @@ function Board({ truckId }: { truckId: string }) {
       setTimeout(() => setSimulating(false), 300)
     }
   }
+  const stopRush = useRef<(() => void) | null>(null)
+  const [rushing, setRushing] = useState(false)
+  // 보드를 떠나면 모의 몰려오기도 멈춘다.
+  useEffect(() => () => stopRush.current?.(), [])
+  const toggleRush = () => {
+    if (stopRush.current) {
+      stopRush.current()
+      stopRush.current = null
+      setRushing(false)
+      return
+    }
+    const durationMs = 60000
+    stopRush.current = mockControls.simulateRush(truckId, 200, durationMs)
+    setRushing(true)
+    setTimeout(() => {
+      stopRush.current = null
+      setRushing(false)
+    }, durationMs)
+  }
 
   return (
     <div>
-      {/* 새 주문 알림 배너 */}
-      <div className="pointer-events-none fixed inset-x-0 top-20 z-30 flex flex-col items-center gap-2 px-4" aria-live="assertive">
-        {banners.map((b) => (
-          <button
-            key={b.key}
-            type="button"
-            onClick={() => {
-              setTab('CONFIRMED')
-              setBanners((list) => list.filter((x) => x.key !== b.key))
-            }}
-            className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-2xl bg-gradient-to-r from-festa-pink to-brand-500 px-5 py-3 text-left text-white shadow-lg ring-2 ring-white"
-          >
-            <span className="text-3xl" aria-hidden>
-              🔔
-            </span>
-            <span className="text-xl font-black">새 주문 #{b.pickupNumber ?? '–'}</span>
-            <span className="ml-auto text-sm font-semibold opacity-90">보기</span>
-          </button>
-        ))}
-      </div>
+      <NewOrderPill pill={pill} onOpen={openPill} onDismiss={dismissPill} />
 
       <PageTitle sub="결제가 끝난 주문이 실시간으로 들어옵니다.">주문 보드</PageTitle>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <ConnectionBadge state={conn} />
         <SoundToggle enabled={chime.enabled} onToggle={chime.toggle} supported={chime.supported} />
+        <CompactToggle compact={cards.compact} isAuto={cards.isAuto} onToggle={cards.toggle} />
+        <RecentOrdersCounter count={recent} />
         <span className="ml-auto rounded-full bg-white px-3 py-1.5 text-sm font-semibold text-stone-600 ring-1 ring-stone-200">
           오늘 픽업 완료 <b className="text-stone-900 tabular-nums">{today.count}</b>건 · <span className="tabular-nums">{won(today.revenue)}</span>
         </span>
@@ -287,6 +381,7 @@ function Board({ truckId }: { truckId: string }) {
         </div>
       )}
 
+      <div ref={boardTop} className="scroll-mt-24" />
       {loading ? (
         <PageLoading />
       ) : loadError ? (
@@ -329,6 +424,10 @@ function Board({ truckId }: { truckId: string }) {
           <div className="grid gap-4 md:grid-cols-3 md:gap-3">
             {COLUMNS.map((c) => {
               const list = columns[c.status]
+              // 주문이 수백 건이어도 열마다 앞의 일부만 그린다(머리의 숫자는 전체).
+              const limit = limits[c.status]
+              const shown = list.length > limit ? list.slice(0, limit) : list
+              const rest = list.length - shown.length
               return (
                 <section key={c.status} className={tab === c.status ? 'block' : 'hidden md:block'} aria-label={c.title}>
                   <h2 className={`mb-3 hidden items-center justify-between rounded-xl px-3 py-2 text-lg font-extrabold md:flex ${c.head}`}>
@@ -340,8 +439,8 @@ function Board({ truckId }: { truckId: string }) {
                   {list.length === 0 ? (
                     <p className="rounded-2xl border-2 border-dashed border-stone-200 py-10 text-center text-stone-400">{c.empty}</p>
                   ) : (
-                    <div className="space-y-3">
-                      {list.map((o) => (
+                    <div className={cards.compact ? 'space-y-2' : 'space-y-3'}>
+                      {shown.map((o) => (
                         <OrderCard
                           key={o.orderId}
                           order={o}
@@ -351,8 +450,31 @@ function Board({ truckId }: { truckId: string }) {
                           error={errors[o.orderId]}
                           onAdvance={advance}
                           onDismissError={dismissError}
+                          compact={cards.compact}
                         />
                       ))}
+                      {(rest > 0 || limit > PAGE) && (
+                        <div className="flex gap-2">
+                          {rest > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setLimits((l) => ({ ...l, [c.status]: l[c.status] + PAGE }))}
+                              className="min-h-12 flex-1 rounded-xl bg-white text-base font-bold text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50"
+                            >
+                              외 <span className="tabular-nums">{rest}</span>건 더 보기
+                            </button>
+                          )}
+                          {limit > PAGE && (
+                            <button
+                              type="button"
+                              onClick={() => setLimits((l) => ({ ...l, [c.status]: PAGE }))}
+                              className="min-h-12 rounded-xl px-4 text-sm font-semibold text-stone-500 ring-1 ring-stone-200 hover:bg-stone-50"
+                            >
+                              접기
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </section>
@@ -364,9 +486,14 @@ function Board({ truckId }: { truckId: string }) {
 
       {isMock() && (
         <MockPanel>
-          <Button variant="secondary" loading={simulating} onClick={simulate}>
-            🛒 가상 주문 들어오게 하기
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={simulating} onClick={simulate}>
+              🛒 가상 주문 들어오게 하기
+            </Button>
+            <Button variant="secondary" onClick={toggleRush}>
+              {rushing ? '⏹ 몰려오기 멈추기' : '🚀 1분에 200건 몰려오게 하기'}
+            </Button>
+          </div>
           <p className="mt-2 text-teal-800">다른 탭에서 고객 화면으로 주문·결제해도 이 보드에 실시간으로 들어옵니다.</p>
         </MockPanel>
       )}

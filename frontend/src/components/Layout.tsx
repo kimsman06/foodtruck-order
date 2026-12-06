@@ -53,9 +53,14 @@ export default function Layout() {
               </>
             )}
             {isAdmin && (
-              <NavLink to="/admin" className={navClass}>
-                매출 통계
-              </NavLink>
+              <>
+                <NavLink to="/admin/live" className={navClass}>
+                  실시간 현황
+                </NavLink>
+                <NavLink to="/admin" end className={navClass}>
+                  매출 통계
+                </NavLink>
+              </>
             )}
             {user ? (
               <button

@@ -89,6 +89,21 @@ export interface MenuUpdate {
   stock: number
 }
 
+/** GET /api/admin/live: 이벤트로 바로 쌓는 오늘 집계. 운영자 화면이 5초마다 읽는다. */
+export interface LiveCounts {
+  orders: number
+  confirmed: number
+  cancelled: number
+  revenue: number
+}
+export interface AdminLive {
+  /** epoch ms */
+  updatedAt: number
+  totals: LiveCounts
+  /** soldOutMenus: 품절 메뉴 이름 목록(이름이 없으면 menuId) */
+  byTruck: (LiveCounts & { truckId: string; soldOutMenus?: string[] })[]
+}
+
 export interface AdminStats {
   byTruck: { truckId: string; orders: number; revenue: number }[]
   byHour: { hour: number | string; orders: number; revenue: number }[]

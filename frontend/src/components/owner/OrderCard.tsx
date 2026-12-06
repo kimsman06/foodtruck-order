@@ -1,4 +1,5 @@
-// 사업자 보드의 주문 카드 한 장.
+// 사업자 보드의 주문 카드 한 장. 주문이 많을 때는 한두 줄짜리 작은 카드(compact)로 보여 준다.
+import { memo } from 'react'
 import { Spinner } from '../ui'
 import { timeText, won, toMs } from '../../lib/format'
 import type { Order, OrderStatus } from '../../types'
@@ -17,6 +18,13 @@ function elapsedText(t: number | string, now: number): string {
   return `${Math.floor(min / 60)}시간 ${min % 60}분 경과`
 }
 
+/** "국물 떡볶이×2 외 1" 처럼 첫 메뉴와 나머지 개수 */
+function itemsSummary(order: Order): string {
+  const [first, ...rest] = order.items
+  if (!first) return order.orderName ?? '–'
+  return `${first.name}×${first.qty}${rest.length ? ` 외 ${rest.length}` : ''}`
+}
+
 interface Props {
   order: Order
   now: number
@@ -25,11 +33,55 @@ interface Props {
   error?: string
   onAdvance: (order: Order, next: NextStatus) => void
   onDismissError: (orderId: string) => void
+  compact?: boolean
 }
 
-export function OrderCard({ order, now, flash, pending, error, onAdvance, onDismissError }: Props) {
+function ErrorLine({ error, onDismiss }: { error: string; onDismiss: () => void }) {
+  return (
+    <div role="alert" className="mt-2 flex items-start justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800 ring-1 ring-rose-200">
+      <span>{error}</span>
+      <button type="button" className="shrink-0 font-bold" aria-label="오류 닫기" onClick={onDismiss}>
+        ✕
+      </button>
+    </div>
+  )
+}
+
+// 주문이 들어올 때마다 보드 전체가 다시 그려지므로, 바뀐 카드만 다시 그리도록 memo 한다.
+export const OrderCard = memo(function OrderCard({ order, now, flash, pending, error, onAdvance, onDismissError, compact }: Props) {
   const action = NEXT_ACTION[order.status]
   const late = now - toMs(order.createdAt) > 15 * 60000
+  if (compact) {
+    return (
+      <article
+        className={`rounded-xl border-l-[6px] bg-white px-3 py-2 shadow-sm ring-1 ring-stone-200 ${ACCENT[order.status] ?? 'border-stone-300'} ${flash ? 'animate-flash-new' : ''}`}
+      >
+        <div className="flex items-center gap-3">
+          <p className="w-16 shrink-0 text-3xl leading-none font-black tracking-tight text-stone-900 tabular-nums">{order.pickupNumber ?? '–'}</p>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-base font-bold text-stone-800" title={order.items.map((it) => `${it.name}×${it.qty}`).join(', ')}>
+              {itemsSummary(order)}
+            </p>
+            <p className={`text-xs font-semibold ${late ? 'text-rose-600' : 'text-stone-400'}`}>
+              {flash && <span className="mr-1 rounded-full bg-festa-pink px-1.5 py-px font-bold text-white">NEW</span>}
+              {elapsedText(order.createdAt, now)}
+            </p>
+          </div>
+          {action && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => onAdvance(order, action.next)}
+              className={`inline-flex min-h-12 w-24 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-base font-bold text-white transition disabled:cursor-wait ${action.className}`}
+            >
+              {pending ? <Spinner small /> : action.label}
+            </button>
+          )}
+        </div>
+        {error && <ErrorLine error={error} onDismiss={() => onDismissError(order.orderId)} />}
+      </article>
+    )
+  }
   return (
     <article
       className={`rounded-2xl border-l-8 bg-white p-4 shadow-sm ring-1 ring-stone-200 ${ACCENT[order.status] ?? 'border-stone-300'} ${flash ? 'animate-flash-new' : ''}`}
@@ -57,14 +109,7 @@ export function OrderCard({ order, now, flash, pending, error, onAdvance, onDism
 
       <p className="mt-2 text-right text-sm font-semibold text-stone-500 tabular-nums">{won(order.totalAmount)}</p>
 
-      {error && (
-        <div role="alert" className="mt-2 flex items-start justify-between gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800 ring-1 ring-rose-200">
-          <span>{error}</span>
-          <button type="button" className="shrink-0 font-bold" aria-label="오류 닫기" onClick={() => onDismissError(order.orderId)}>
-            ✕
-          </button>
-        </div>
-      )}
+      {error && <ErrorLine error={error} onDismiss={() => onDismissError(order.orderId)} />}
 
       {action && (
         <button
@@ -79,4 +124,4 @@ export function OrderCard({ order, now, flash, pending, error, onAdvance, onDism
       )}
     </article>
   )
-}
+})

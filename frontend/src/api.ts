@@ -4,6 +4,7 @@ import { auth } from './auth'
 import { getConfig, isMock } from './config'
 import { MockHttpError, mockServer } from './mock/mockServer'
 import type {
+  AdminLive,
   AdminStats,
   CreateOrderRequest,
   CreateOrderResponse,
@@ -143,12 +144,19 @@ export const api = {
     if (isMock()) return viaMock((u) => mockServer().getAdminStats(u, date))
     return request(`/admin/stats?date=${encodeURIComponent(date)}`, { auth: true })
   },
+
+  async getAdminLive(): Promise<AdminLive> {
+    if (isMock()) return viaMock((u) => mockServer().getAdminLive(u))
+    return request('/admin/live', { auth: true })
+  },
 }
 
 /** 모의 모드 전용 시연 조작. 실제 모드에서는 쓰지 않는다. */
 export const mockControls = {
   expirePayment: (orderId: string) => mockServer().expirePayment(orderId),
   simulateIncomingOrder: (truckId: string) => mockServer().simulateIncomingOrder(truckId),
+  /** 부하 시연 연습용: count건을 durationMs 동안 흘려 넣는다. 멈추는 함수를 돌려준다. */
+  simulateRush: (truckId: string, count?: number, durationMs?: number) => mockServer().simulateRush(truckId, count, durationMs),
   reset: () => mockServer().reset(),
 }
 

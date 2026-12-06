@@ -24,7 +24,8 @@ let current: AppConfig | null = null
 async function fetchConfig(): Promise<Response> {
   // 개발 서버에서만: public/config.local.json(.gitignore됨)이 있으면 그것을 쓴다.
   // 토스 테스트 키 같은 로컬 확인용 값을 저장소에 올리지 않기 위한 것.
-  if (import.meta.env.DEV) {
+  // VITE_MOCK=1로 띄우면 로컬 설정을 건너뛰고 모의 모드(config.json)로 연다.
+  if (import.meta.env.DEV && import.meta.env.VITE_MOCK !== '1') {
     const local = await fetch('/config.local.json', { cache: 'no-store' }).catch(() => null)
     if (local?.ok && local.headers.get('content-type')?.includes('json')) return local
   }
