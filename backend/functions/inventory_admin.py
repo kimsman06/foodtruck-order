@@ -23,7 +23,7 @@ def _put(event, truck_id, menu_id):
     names = {"#n": "name"}
     values = {":s": stock, ":p": price, ":id": menu_id}
     # name·imageUrl을 빼고 보내면(재고만 바꿀 때) 기존 값을 지우지 않는다
-    sets = ["stock = :s", "price = :p"]
+    sets = ["stock = :s", "price = :p", "menuId = :id"]
     if body.get("name"):
         sets.append("#n = :n")
         values[":n"] = str(body["name"])[:100]

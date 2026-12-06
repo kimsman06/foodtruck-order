@@ -445,8 +445,10 @@ def t14():
 
 
 def t15():
-    set_stock("bungeoppang", 5, price=3000)
-    oid = order("bungeoppang", qty=2)
+    # 다른 시나리오의 확정 주문이 섞이지 않게 통계 전용 트럭을 쓴다
+    truck = f"{TRUCK}-stats"
+    set_stock("bungeoppang", 5, price=3000, truck=truck)
+    oid = order("bungeoppang", qty=2, truck=truck)
     wait(oid, awaiting_payment)
     pay(oid)
     wait(oid, settled)
@@ -457,7 +459,7 @@ def t15():
     while time.time() < end and not found:
         time.sleep(20)
         status, body = call("GET", f"/admin/stats?date={today}", token=ADMIN)
-        found = next((t for t in body.get("byTruck", []) if t.get("truckId") == TRUCK), None)
+        found = next((t for t in body.get("byTruck", []) if t.get("truckId") == truck), None)
     check("T-15", "운영 통계(EventBridge → Firehose → S3 → Athena)", {
         "운영자 통계 조회 200": status == 200,
         "이 트럭 매출 6000원 집계": bool(found) and found.get("revenue") == 6000 and found.get("orders") == 1,
