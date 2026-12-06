@@ -12,7 +12,8 @@ from .data import Data
 
 class Api(Construct):
     def __init__(self, scope: Construct, construct_id: str, *, data: Data, functions: Functions,
-                 state_machine: sfn.IStateMachine, auth: Auth, stats_fn: _lambda.IFunction) -> None:
+                 state_machine: sfn.IStateMachine, auth: Auth, stats_fn: _lambda.IFunction,
+                 live_fn: _lambda.IFunction) -> None:
         super().__init__(scope, construct_id)
         fn = lambda name, module, **kw: functions.make(self, name, module, **kw)  # noqa: E731
         create_fn = fn("CreateOrderFn", "create_order", environment={"STATE_MACHINE_ARN": state_machine.state_machine_arn})
@@ -100,7 +101,10 @@ class Api(Construct):
 
         route(root.add_resource("me").add_resource("orders"), "GET", my_orders_fn)
         route(root.add_resource("owner").add_resource("orders"), "GET", owner_orders_fn)
-        route(root.add_resource("admin").add_resource("stats"), "GET", stats_fn)
+        admin = root.add_resource("admin")
+        route(admin.add_resource("stats"), "GET", stats_fn)
+        # 운영자 실시간 현황(live 구성 요소의 DynamoDB 집계). Lambda가 admins 그룹을 다시 검사한다
+        route(admin.add_resource("live"), "GET", live_fn)
 
         # ── API 직접 호출 차단: CloudFront만 API 키를 붙여 원본을 부른다 ─────────
         # 키 값은 API Gateway가 만들고(템플릿·코드에 값이 없다), 배포 중 커스텀 리소스가 읽어 CloudFront 원본 헤더에 넣는다.

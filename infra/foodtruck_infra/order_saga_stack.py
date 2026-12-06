@@ -9,6 +9,7 @@ from .constructs.base import Functions
 from .constructs.data import Data
 from .constructs.events import OrderEvents
 from .constructs.hosting import Hosting
+from .constructs.live import Live
 from .constructs.observability import Observability
 from .constructs.payments import Payments
 from .constructs.realtime import Realtime
@@ -41,9 +42,13 @@ class OrderSagaStack(Stack):
         # ── realtime ──
         realtime = Realtime(self, "Realtime", data=data, functions=functions, bus=order_events.bus, auth=auth)
 
+        # ── live ──
+        # 운영자 실시간 현황: 이벤트 버스 → 집계 Lambda → 카운터 테이블, GET /api/admin/live 함수
+        live = Live(self, "Live", data=data, functions=functions, bus=order_events.bus)
+
         # ── api ──
         api = Api(self, "Api", data=data, functions=functions, state_machine=saga.state_machine, auth=auth,
-                  stats_fn=analytics.stats_fn)
+                  stats_fn=analytics.stats_fn, live_fn=live.admin_fn)
 
         # ── hosting ──
         hosting = Hosting(self, "Hosting", api=api, auth=auth, realtime=realtime, toss_client_key=payments.client_key_value,
@@ -61,6 +66,8 @@ class OrderSagaStack(Stack):
             "delivery_stream": analytics.delivery_stream,
             # 구성 요소 아래의 Lambda 함수는 Observability가 찾아 쓴다(보상 함수 오류 경보)
             "function_groups": {"saga": saga, "api": api, "realtime": realtime, "analytics": analytics},
+            # 부하 시연 대시보드의 WAF 위젯(us-east-1 지표). 이미 받는 ARN에서 이름을 잘라 써서 리전 간 참조가 늘지 않는다
+            "web_acl_arn": web_acl_arn,
         })
 
         CfnOutput(self, "CloudFrontUrl", value=hosting.url)

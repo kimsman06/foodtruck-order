@@ -25,18 +25,23 @@ WAIT_SECONDS = float(os.environ.get("STATS_WAIT_SECONDS", "20"))
 KST = datetime.timezone(datetime.timedelta(hours=9))  # 한국은 일광 절약 시간이 없어 고정 오프셋으로 충분하다
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _IDENT_RE = re.compile(r"^[a-z0-9_]+$")
+# 시연 트럭 ID는 SQL 매개변수 리터럴로 넣으므로 따옴표·공백이 없는 형식만 허용한다
+DEMO_TRUCK_ID = os.environ.get("DEMO_TRUCK_ID", "truck-demo")
+if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", DEMO_TRUCK_ID):
+    raise RuntimeError("DEMO_TRUCK_ID 형식이 잘못되었다")
 
 # dt 파티션은 Firehose 도착 시각(KST) 기준이다. 23시 59분 결제 이벤트는 버퍼 때문에 다음 날 dt에 쓰일 수 있어
 # 그날과 다음 날 파티션을 함께 읽고, 실제 날짜는 이벤트 시각(KST)으로 다시 거른다.
-# 검증 스크립트 주문(istest='true')은 기본으로 빼고, includeTest=true일 때만 넣는다(T-15)
-# 물음표 순서: 1) 그날 dt 2) 다음 날 dt 3) 시험 주문 포함 여부 4) 그날 날짜
+# 검증 스크립트 주문(istest='true')은 기본으로 빼고, includeTest=true일 때만 넣는다(T-15).
+# 단 부하 시연 트럭(DEMO_TRUCK_ID)의 주문은 모의 PG라도 항상 넣는다(시연 화면에 숫자가 올라가야 한다)
+# 물음표 순서: 1) 그날 dt 2) 다음 날 dt 3) 시험 주문 포함 여부 4) 시연 트럭 ID 5) 그날 날짜
 _SQL = """
 WITH ev AS (
   SELECT orderid, truckid, status,
          TRY_CAST(totalamount AS bigint) AS amount,
          try(from_iso8601_timestamp(eventtime)) AT TIME ZONE 'Asia/Seoul' AS kst
   FROM "{db}"."{table}"
-  WHERE dt IN (?, ?) AND status IN ('CONFIRMED', 'CANCELLED') AND (? OR coalesce(istest, '') <> 'true')
+  WHERE dt IN (?, ?) AND status IN ('CONFIRMED', 'CANCELLED') AND (? OR coalesce(istest, '') <> 'true' OR truckid = ?)
 ),
 paid AS (
   SELECT orderid, arbitrary(truckid) AS truckid, max(amount) AS amount, min(kst) AS kst
@@ -82,7 +87,7 @@ def _run(day, deadline, include_test=False):
         WorkGroup=WORKGROUP,
         QueryExecutionContext={"Database": DATABASE},
         ExecutionParameters=[_literal(day), _literal(day + datetime.timedelta(days=1)),
-                             "true" if include_test else "false", _literal(day)],
+                             "true" if include_test else "false", f"'{DEMO_TRUCK_ID}'", _literal(day)],
     )["QueryExecutionId"]
 
     delay = 0.3
