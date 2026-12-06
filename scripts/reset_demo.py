@@ -226,6 +226,8 @@ def main():
     parser.add_argument("--apply", action="store_true", help="실제로 지운다(스택 이름 입력 필요)")
     parser.add_argument("--yes", action="store_true", help="--apply에서 스택 이름 입력을 건너뛴다")
     parser.add_argument("--keep-connections", action="store_true", help="실시간 연결 테이블은 지우지 않는다")
+    parser.add_argument("--keep-analytics", action="store_true",
+                        help="분석 버킷(S3 통계 이벤트·Athena 결과)은 지우지 않는다(보고서용 통계 화면을 남길 때)")
     parser.add_argument("--allow-running", action="store_true", help="실행 중인 Saga가 있어도 --apply를 진행한다")
     args = parser.parse_args()
 
@@ -252,7 +254,7 @@ def main():
             say(f"    = 유지 {label}: {n}")
 
     bucket_plan = None
-    if found["bucket"]:
+    if found["bucket"] and not args.keep_analytics:
         bucket_plan = plan_bucket(s3, found["bucket"])
         say(f"[S3] 분석 버킷 ({found['bucket']}), 버전 관리: {bucket_plan['versioning']}")
         for prefix, keys in bucket_plan["byPrefix"].items():
@@ -262,7 +264,7 @@ def main():
         if bucket_plan["versioning"] == "Enabled":
             say("    주의: 버전 관리가 켜져 있어 이전 버전은 남는다")
     else:
-        say("[S3] 분석 버킷: 스택에 없음")
+        say("[S3] 분석 버킷: --keep-analytics로 건너뜀" if args.keep_analytics else "[S3] 분석 버킷: 스택에 없음")
 
     running = running_executions(session, found["stateMachine"])
     say(f"[Step Functions] 실행 중인 Saga: {running}")
