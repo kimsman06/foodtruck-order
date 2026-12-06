@@ -1,4 +1,4 @@
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../AuthContext'
 import { hasRole } from '../auth'
 import { useCart } from '../cart'
@@ -14,12 +14,14 @@ export default function Layout() {
   const { totalQty, cart } = useCart()
   const conn = useConnectionState()
   const navigate = useNavigate()
+  // 사업자 보드(3열)와 운영자 통계는 태블릿·PC에서 넓게 쓴다.
+  const wide = /^\/(owner|admin)(\/|$)/.test(useLocation().pathname)
   const isOwner = hasRole(user, 'owners')
   const isAdmin = hasRole(user, 'admins')
   const isCustomer = !isOwner && !isAdmin
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-3xl flex-col">
+    <div className={`mx-auto flex min-h-dvh flex-col ${wide ? 'max-w-6xl' : 'max-w-3xl'}`}>
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur">
         <div className="flex items-center gap-2 px-4 py-3">
           <Link to={isOwner ? '/owner' : isAdmin ? '/admin' : '/'} className="mr-auto flex items-center gap-1.5 text-lg font-black text-brand-600">

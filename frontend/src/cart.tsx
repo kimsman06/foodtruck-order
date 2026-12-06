@@ -27,6 +27,8 @@ interface CartApi {
   setQty(menuId: string, qty: number): void
   remove(menuId: string): void
   clear(): void
+  /** 내용은 두고 멱등 키만 새로 만든다. 취소·실패 뒤 다시 주문할 때 쓴다(같은 키면 서버가 취소된 주문을 돌려준다). */
+  renewKey(): void
 }
 
 const KEY = 'ft-cart-v1'
@@ -70,6 +72,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const remove = useCallback((menuId: string) => setQty(menuId, 0), [setQty])
   const clear = useCallback(() => setCart(empty()), [])
+  const renewKey = useCallback(() => setCart((c) => ({ ...c, idempotencyKey: newIdempotencyKey() })), [])
 
   const value = useMemo<CartApi>(
     () => ({
@@ -80,8 +83,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setQty,
       remove,
       clear,
+      renewKey,
     }),
-    [cart, add, setQty, remove, clear],
+    [cart, add, setQty, remove, clear, renewKey],
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
