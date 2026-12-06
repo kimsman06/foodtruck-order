@@ -23,7 +23,8 @@ class OrderSagaStack(Stack):
 
         data = Data(self, "Data")
         CfnOutput(self, "InventoryTableName", value=data.inventory.table_name, description="scripts/seed.py가 트럭과 메뉴를 넣는다")
-        functions = Functions(data.env)
+        # 결제 대기 기본 시간. 휴대폰 카드앱 인증까지 고려해 시연값은 10분이다(검증 스크립트는 주문별로 60초를 쓴다)
+        functions = Functions({**data.env, "PAYMENT_TIMEOUT_SECONDS": str(payment_timeout_seconds)})
         order_events = OrderEvents(self, "Events", orders=data.orders)
         saga = OrderSaga(self, "Saga", data=data, functions=functions, payment_timeout_seconds=payment_timeout_seconds)
 

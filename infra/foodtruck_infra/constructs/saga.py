@@ -13,8 +13,7 @@ class OrderSaga(Construct):
         fn = lambda name, module: functions.make(self, name, module)  # noqa: E731
         reserve_fn = fn("ReserveInventoryFn", "reserve_inventory")
         release_fn = fn("ReleaseInventoryFn", "release_inventory")
-        wait_fn = functions.make(self, "WaitForPaymentFn", "wait_for_payment",
-                                 environment={"PAYMENT_TIMEOUT_SECONDS": str(payment_timeout_seconds)})
+        wait_fn = fn("WaitForPaymentFn", "wait_for_payment")
         # 결제 승인·환불 함수는 PG(토스페이먼츠) 호출 시간을 고려해 넉넉히 둔다
         self.pay_fn = functions.make(self, "ProcessPaymentFn", "process_payment", timeout_seconds=30)
         self.refund_fn = functions.make(self, "RefundPaymentFn", "refund_payment", timeout_seconds=30)
@@ -46,9 +45,11 @@ class OrderSaga(Construct):
             payload=sfn.TaskInput.from_object({
                 "orderId": sfn.JsonPath.string_at("$.orderId"),
                 "taskToken": sfn.JsonPath.task_token,
+                "timeoutSeconds": sfn.JsonPath.number_at("$.paymentTimeoutSeconds"),
             }),
             result_path="$.payment",
-            task_timeout=sfn.Timeout.duration(Duration.seconds(payment_timeout_seconds)),
+            # 결제 대기 시간은 주문마다 Saga 입력으로 정한다(기본 600초, 검증 스크립트는 60초). create_order가 넣는다
+            task_timeout=sfn.Timeout.at("$.paymentTimeoutSeconds"),
         )
         process_payment = invoke("ProcessPayment", self.pay_fn)
         # PG 서버 오류·시간 초과는 잠시 뒤 다시 시도한다. 승인 요청에 멱등 키를 붙여 두 번 승인되지 않는다

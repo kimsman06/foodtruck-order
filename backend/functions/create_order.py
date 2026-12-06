@@ -23,6 +23,7 @@ from common import (CONTACTS, IDEMPOTENCY, INVENTORY, ORDERS, caller, can_use_te
 
 sfn = boto3.client("stepfunctions")
 STATE_MACHINE_ARN = os.environ["STATE_MACHINE_ARN"]
+PAYMENT_TIMEOUT_SECONDS = int(os.environ.get("PAYMENT_TIMEOUT_SECONDS", "600"))
 ORDERING_GROUPS = {"customers", "testers", "admins"}
 
 
@@ -87,9 +88,20 @@ def _order_name(items):
     return name[:100]
 
 
+def _payment_timeout(order):
+    # testFlags는 testers 계정 주문에만 저장된다. 검증 스크립트가 결제 시간 초과(T-4)를 빨리 보려고 짧게 줄인다
+    flags = order.get("testFlags") or {}
+    try:
+        wanted = int(flags.get("paymentTimeoutSeconds", 0))
+    except (TypeError, ValueError):
+        wanted = 0
+    return min(max(wanted, 10), 900) if wanted else PAYMENT_TIMEOUT_SECONDS
+
+
 def _saga_input(order):
     # 저장된 주문에서 만들어, 같은 주문으로 몇 번을 시작해도 입력이 같게 한다. 전화번호는 넣지 않는다
     return json.dumps({
+        "paymentTimeoutSeconds": _payment_timeout(order),
         "orderId": order["orderId"],
         "eventId": order["eventId"],
         "truckId": order["truckId"],

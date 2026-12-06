@@ -19,3 +19,6 @@ demo-accounts.txt
 # 프론트엔드 빌드 결과
 frontend/node_modules/
 frontend/dist/
+
+# 검증 실행 결과(주문 ID·주소 포함). 보고용 사본은 docs/verification/에 골라 둔다
+tests/results/

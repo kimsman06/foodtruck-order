@@ -37,7 +37,7 @@ OrderSagaStack(
     # us-east-1의 웹 ACL ARN을 받기 위해 켠다(SSM 파라미터와 커스텀 리소스로 리전 간 값을 넘긴다)
     cross_region_references=True,
     # 검증 시간을 줄이기 위해 결제 대기 시간을 60초로 둔다. 운영 설계값은 300초(5분)다
-    payment_timeout_seconds=int(app.node.try_get_context("paymentTimeoutSeconds") or 60),
+    payment_timeout_seconds=int(app.node.try_get_context("paymentTimeoutSeconds") or 600),
     web_acl_arn=web_acl_arn,
 )
 app.synth()

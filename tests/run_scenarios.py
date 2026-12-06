@@ -106,7 +106,7 @@ def stock(menu, truck=None):
 
 def order(menu, qty=1, flags=None, key=None, phone=None, truck=None, token=TESTER, allow_sold_out=False):
     body = {"truckId": truck or TRUCK, "items": [{"menuId": menu, "qty": qty}],
-            "testFlags": {"mockPg": True, **(flags or {})}}
+            "testFlags": {"mockPg": True, "paymentTimeoutSeconds": 60, **(flags or {})}}
     if phone:
         body["phone"] = phone
     status, resp = call("POST", "/orders", body, {"Idempotency-Key": key or str(uuid.uuid4())}, token=token)

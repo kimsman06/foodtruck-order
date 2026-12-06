@@ -18,6 +18,6 @@ def handler(event, _ctx):
         ConditionExpression="#st IN (:pending, :s)",
         ExpressionAttributeNames={"#st": "status"},
         ExpressionAttributeValues={":t": event["taskToken"], ":s": "AWAITING_PAYMENT", ":pending": "PENDING",
-                                   ":d": int(time.time() * 1000) + PAYMENT_TIMEOUT_SECONDS * 1000},
+                                   ":d": int(time.time() * 1000) + int(event.get("timeoutSeconds") or PAYMENT_TIMEOUT_SECONDS) * 1000},
     )
     return {"stored": True}
