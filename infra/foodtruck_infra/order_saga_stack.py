@@ -67,3 +67,4 @@ class OrderSagaStack(Stack):
         CfnOutput(self, "NotifyRuleDlqUrl", value=realtime.rule_dlq.queue_url)
         CfnOutput(self, "UserPoolId", value=auth.user_pool.user_pool_id)
         CfnOutput(self, "UserPoolClientId", value=auth.user_pool_client.user_pool_client_id)
+        CfnOutput(self, "WebSocketUrl", value=realtime.ws_url, description="wss://.../prod?token=<ID 토큰>")
