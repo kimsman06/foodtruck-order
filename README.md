@@ -140,7 +140,7 @@ L-3의 요청량(주문 1건에 생성·결제·조회 약 3.5건, 초당 약 18
 # 1) 인프라 의존성
 cd infra
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt boto3   # boto3는 scripts/용
+.venv/bin/pip install -r requirements.txt boto3 "botocore[crt]"   # scripts/용(crt는 aws login 자격 증명을 읽을 때 필요)
 npm ci
 
 # 2) 프론트엔드 빌드 (frontend/dist는 커밋하지 않으므로 배포 전에 반드시 만든다)
